@@ -46,3 +46,6 @@ when = { os = "linux" }
 [[test.sources]]
 path = "test-windows"
 when = { os = "windows" }
+
+[[examples]]
+path = "examples/playground"

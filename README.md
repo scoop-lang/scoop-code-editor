@@ -4,10 +4,11 @@
 
 ## 运行原生演示
 
-安装带 GUI 组件的 Scoop 工具链后，在仓库根目录运行下面的命令。Windows 使用 `sco run examples/playground --release`。
+库的 groupId 为 `scoop`，示例为 `scoop.examples`，Playground 已登记在根 `Cone.toml`。安装带 GUI 组件的 Scoop 工具链后，在仓库根目录运行下面的命令。Windows 使用 `sco run --example playground --release`。
 
 ```sh
-scoop run examples/playground --release
+scoop build --examples --release
+scoop run --example playground --release
 ```
 
 “海岸色板”左侧是可编辑的 Scoop 源码，右侧从当前文档中的 `Swatch("名称", "#RRGGBB")` 行生成色板。点击色板中的任意一行，会选中源码里对应的色值。
@@ -60,7 +61,7 @@ class SplitEditor(scope: ComponentScope) : Component(scope) {
 
 ## 本地验证
 
-宿主需要安装 Scoop 工具链和当前平台的 GUI 组件。上面的双视图示例使用 Scoop 主仓提交 `8d42bfb47` 验证。该版本包含自绘视口的主题滚动条、多行文本无障碍语义及独立宿主消费编辑器库所需的泛型修复。[原生无障碍接口](https://github.com/scoop-lang/scoop/pull/219) · [视口滚动条](https://github.com/scoop-lang/scoop/pull/222) · [跨 Cone 泛型修复](https://github.com/scoop-lang/scoop/pull/225)
+宿主需要安装 Scoop 工具链和当前平台的 GUI 组件。2026-12-12 使用 `~/.scoop` 的 Scoop `0.1.0-alpha.1`（`f8c910eb4a93`）在本机 macOS AArch64、release 模式验证：库及测试和 Playground 检查通过，Playground 原生构建通过，55 项 AppKit 测试全部通过，覆盖编辑、原生输入、焦点和辅助技术。性能测量使用下方独立入口。[原生无障碍接口](https://github.com/scoop-lang/scoop/pull/219) · [视口滚动条](https://github.com/scoop-lang/scoop/pull/222) · [跨 Cone 泛型修复](https://github.com/scoop-lang/scoop/pull/225)
 
 `validation/appkit.sh` 在当前 macOS 桌面会话中以前台应用运行测试，覆盖真实原生输入、拖选、窗口焦点和辅助技术。可按用例或测试容器名称筛选。性能测量比较十万短行和同字节数的单条长行，分别在普通及开启扩展时各启动三个新进程。[本机测量结果](docs/PERFORMANCE.md)
 
