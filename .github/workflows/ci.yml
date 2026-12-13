@@ -102,7 +102,8 @@ jobs:
             xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"
             scoop test . --release --frozen
           '
-          scoop test . --release --frozen --message-format=json --list > "$RUNNER_TEMP/editor-tests.jsonl"
+          # Scoop emits the executable and its test directory on stderr.
+          scoop test . --release --frozen --message-format=json --list > "$RUNNER_TEMP/editor-tests.jsonl" 2>&1
           /usr/bin/python3 validation/desktop.py --listing "$RUNNER_TEMP/editor-tests.jsonl"
       - if: runner.os != 'Linux'
         name: Run suites that do not require Metal or D3D12
