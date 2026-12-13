@@ -94,6 +94,17 @@ static int probeEditor(void *rawView, int step) {
     return step == 8 && !view.hasMarkedText && [line.string isEqualToString:@"aXa"] ? 0 : 14;
 }
 
+// A tracking area can deliver physical movement even when the test window
+// ignores mouse events. Filter only AppKit dispatch for this window. The probe
+// sends its own events directly through the view and window below.
+static id hoverMonitor;
+
+__attribute__((destructor))
+static void removeHoverMonitor(void) {
+    if (hoverMonitor) [NSEvent removeMonitor:hoverMonitor];
+    hoverMonitor = nil;
+}
+
 static void sendEditorMouse(void *rawView, int phase, double x, double y,
                               int count, int rectangle) {
     NSView *view = (__bridge NSView *)rawView;
@@ -109,11 +120,26 @@ static void sendEditorMouse(void *rawView, int phase, double x, double y,
     if (phase == 0) [view mouseDown:event];
     else if (phase == 1) [view mouseDragged:event];
     else if (phase == 3) {
-        // The hover window receives scripted moves directly. AppKit can also
-        // send the key window moves from outside its bounds during the delay.
+        if (!hoverMonitor) {
+            __weak NSWindow *target = view.window;
+            NSEventMask motion = NSEventMaskMouseMoved | NSEventMaskMouseEntered | NSEventMaskMouseExited;
+            hoverMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:motion handler:^NSEvent *(NSEvent *e) {
+                return e.window == target ? nil : e;
+            }];
+        }
         view.window.acceptsMouseMovedEvents = NO;
         [view mouseMoved:event];
-    } else if (phase == 4) [view.window sendEvent:event];
+    } else if (phase == 4) {
+        [view.window sendEvent:event];
+        // Exercise the application event path as well. This movement is
+        // inside the view, over the blank space below the marked lines.
+        NSPoint blank = [view convertPoint:NSMakePoint(60, NSMaxY(view.bounds) - 20) toView:nil];
+        NSEvent *physical = [NSEvent mouseEventWithType:NSEventTypeMouseMoved location:blank
+                                         modifierFlags:0 timestamp:event.timestamp
+                                          windowNumber:event.windowNumber context:nil
+                                           eventNumber:2 clickCount:0 pressure:0];
+        [NSApp postEvent:physical atStart:NO];
+    }
     else [view mouseUp:event];
 }
 
