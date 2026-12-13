@@ -1,0 +1,221 @@
+package scoop.lsp
+
+import scoop.collections.*
+import scoop.json.*
+import scoop.platform.concurrent.*
+import scoop.platform.fs.*
+import scoop.platform.io.*
+import scoop.platform.memory.NativeByteBuffer
+import scoop.platform.process.*
+import scoop.platform.system.*
+import scoop.platform.time.*
+import scoop.time.*
+
+public struct LspCommand(val executable: String, val arguments: Array<String>)
+
+private enum Stop {
+    Running, Drain, Abort
+}
+
+/** The owner thread only enqueues messages. Each pipe has a single worker. */
+internal class StdioSession(
+    private val launch: LspCommand,
+    private val post: (() -> Unit) -> Boolean,
+    private val onLog: ((String) -> Unit)?
+) {
+    private val lock = Mutex()
+    private val wake = ConditionVariable(lock)
+    private val messages = ArrayDeque<JsonValue>()
+    private var stop = Stop.Running
+    private var eof = false
+    private var shutdownDeadline: MonotonicInstant? = None
+    private var worker: Thread? = None
+    private var failure: String? = None
+
+    fun enqueue(value: JsonValue) {
+        lock
+            .withLock {
+                if (stop != Stop.Running) throw IllegalStateException(Some("Transport closed"))
+                messages.addLast(value)
+                wake.broadcast()
+            }
+    }
+
+    fun shuttingDown() {
+        lock
+            .withLock {
+                shutdownDeadline = Some(MonotonicTimeSource.now() + 5.seconds())
+                wake.broadcast()
+            }
+    }
+
+    fun end(abort: Boolean) {
+        lock
+            .withLock {
+                if (stop == Stop.Running || abort) stop = if (abort) Stop.Abort else Stop.Drain
+                wake.broadcast()
+            }
+    }
+
+    private fun take(): JsonValue? = lock
+        .withLock {
+            while (messages.size == 0L && stop == Stop.Running)
+                wake.await()
+            if (stop == Stop.Abort) None else messages.removeFirstOrNone()
+        }
+
+    private fun writeTo(input: PipeSink) {
+        while (true) {
+            val next = take() ?: break
+            input.writeText(encodeLspFrame(next))
+        }
+    }
+
+    private fun readFrom(output: PipeSource, client: LspClient) {
+        val reader = LspFrameReader()
+        NativeByteBuffer
+            .allocate(16384L)
+            .use { buffer ->
+                while (true) {
+                    buffer.clear()
+                    val size = output.readInto(buffer)
+                    if (size == 0L) break
+                    reader
+                        .feed(buffer.readBytes(size)) { value ->
+                            if (!post(client.delivery(value)))
+                                throw IllegalStateException(Some("Dispatcher closed"))
+                        }
+                }
+            }
+        reader.finish()
+        lock
+            .withLock {
+                eof = true;
+                wake.broadcast()
+            }
+    }
+
+    private fun logs(source: PipeSource) {
+        BufferedSource(source)
+            .use { stream ->
+                while (true) {
+                    val line = stream.readLineLossy() ?: break
+                    val log = onLog ?: continue
+                    post { log(line) }
+                }
+            }
+    }
+
+    private fun startPipe(block: () -> Unit): Thread = Thread
+        .start {
+            try {
+                block()
+            } catch (error: Throwable) {
+                lock
+                    .withLock {
+                        if (failure == None)
+                            failure = Some(
+                                error.reason() ?: "Language server I/O failed"
+                            )
+                        stop = Stop.Abort
+                        wake.broadcast()
+                    }
+            }
+        }
+
+    private fun supervise(child: ChildProcess) {
+        lock
+            .withLock {
+                while (stop == Stop.Running && !eof) {
+                    when (shutdownDeadline) {
+                        case None -> wake.await()
+
+                        case Some(val limit) -> {
+                            val now = MonotonicTimeSource.now()
+                            if (now >= limit) {
+                                failure = Some("Language server did not answer shutdown")
+                                stop = Stop.Abort
+                                wake.broadcast()
+                            } else
+                                wake.await(limit - now)
+                        }
+                    }
+                }
+            }
+        // Give exit and the final stdin flush time to complete, without ever waiting on the UI.
+        val deadline = MonotonicTimeSource.now() + 2.seconds()
+        while (true) {
+            when (child.tryWait()) {
+                case Some(_) -> return
+
+                case None -> {
+                    if (lock.withLock { stop == Stop.Abort } ||
+                        MonotonicTimeSource.now() >=
+                        deadline
+                    ) {
+                        child.kill()
+                        child.wait()
+                        return
+                    }
+                    sleep(10.milliseconds())
+                }
+            }
+        }
+    }
+
+    private fun run(client: LspClient) {
+        val args = Array<OsString>(launch.arguments.size) { i ->
+            OsString.fromString(launch.arguments[i])
+        }
+        val cmd = command(Path.fromString(launch.executable)) {
+            arguments = args
+            stdin = Stdio.Pipe
+            stdout = Stdio.Pipe
+            stderr = Stdio.Pipe
+        }
+        cmd
+            .spawn(searchPath = true)
+            .use { child ->
+                val threads = ArrayList<Thread>()
+                try {
+                    val input = child.takeStdin()!!
+                    val output = child.takeStdout()!!
+                    val err = child.takeStderr()!!
+                    threads.add(startPipe { input.use { pipe -> writeTo(pipe) } })
+                    threads.add(startPipe { output.use { pipe -> readFrom(pipe, client) } })
+                    threads.add(startPipe { err.use { pipe -> logs(pipe) } })
+                    supervise(child)
+                } catch (error: Throwable) {
+                    child.kill()
+                    throw error
+                } finally {
+                    end(true)
+                    for (thread in threads)
+                        thread.join()
+                }
+            }
+    }
+
+    fun start(client: LspClient) {
+        worker = Some(
+            Thread
+                .start {
+                    val reason = try {
+                        run(client)
+                        failure ?: "Language server exited"
+                    } catch (error: Throwable) {
+                        error.reason() ?: "Language server process failed"
+                    }
+                    post { client.disconnected(reason) }
+                }
+        )
+    }
+
+    fun join() {
+        val active = worker ?: return
+        active.join()
+        worker = None
+        wake.dispose()
+        lock.dispose()
+    }
+}

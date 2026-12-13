@@ -1,0 +1,108 @@
+package scoop.lsp
+
+import scoop.collections.*
+import scoop.platform.concurrent.*
+import scoop.platform.time.*
+import scoop.test.*
+import scoop.time.*
+
+private class Inbox : Closeable {
+    private val lock = Mutex()
+    private val wake = ConditionVariable(lock)
+    private val jobs = ArrayDeque<() -> Unit>()
+    fun post(job: () -> Unit): Boolean = lock
+        .withLock {
+            jobs.addLast(job)
+            wake.signal()
+            true
+        }
+    fun until(done: () -> Boolean) {
+        val deadline = MonotonicTimeSource.now() + 15.seconds()
+        while (!done()) {
+            val job = lock
+                .withLock {
+                    while (jobs.size == 0L && MonotonicTimeSource.now() < deadline)
+                        wake.await(deadline - MonotonicTimeSource.now())
+                    jobs.removeFirstOrNone()
+                } ?:
+                fail(Some("Timed out waiting for the language server"))
+            job()
+        }
+    }
+    public override fun close() {
+        wake.dispose()
+        lock.dispose()
+    }
+}
+
+private class FileEvents : LspFileListener {
+    val batches = ArrayList<Array<LspDiagnostic>>()
+    var detached = false
+    public override fun ready(file: LspFile, capabilities: LspCapabilities) {
+        file.opened("scoop", "fun broken(value: Int) {\r\n    value.\r\n}\r\nfun 正常(): Int = 1\r\n")
+    }
+    public override fun diagnostics(values: Array<LspDiagnostic>) {
+        batches.add(values)
+    }
+    public override fun closed() {
+        detached = true
+    }
+}
+
+@Test
+private class ProcessTests {
+    @Test
+    fun realServerReportsAndClearsErrorsThenShutsDown() {
+        Inbox()
+            .use { inbox ->
+                val client = LspClient
+                    .start(LspCommand("scoop-lsp", ["--stdio"]), { block -> inbox.post(block) })
+                try {
+                    val events = FileEvents()
+                    val file = client.bind("untitled:syntax.scoop", events)
+                    inbox.until { client.isClosed || events.batches.size > 0L }
+                    assertEquals(None, client.error?.message)
+                    assertEquals(LspEncoding.Utf8, client.capabilities!!.encoding)
+                    assertEquals(LspSync.Incremental, client.capabilities!!.sync)
+                    assertTrue(events.batches[0L].size > 0L)
+                    val fix = LspRange(LspPosition(1L, 9L), LspPosition(1L, 10L))
+                    file.changed([LspChange(Some(fix), "")])
+                    inbox.until { client.isClosed || events.batches.size > 1L }
+                    assertEquals(None, client.error?.message)
+                    assertEquals(0L, events.batches[1L].size)
+                    file.close()
+                    assertTrue(events.detached)
+                    val stop = client.shutdown()
+                    inbox.until { client.isClosed }
+                    stop.value()
+                    assertEquals(None, client.error?.message)
+                } finally {
+                    client.close()
+                    client.join()
+                }
+            }
+    }
+
+    @Test
+    fun earlyChildExitAndSpawnFailureUnblockTheOwner() {
+        for (
+            command in [
+                LspCommand("scoop-lsp", ["--invalid-option"]),
+                LspCommand("missing-scoop-editor-language-server", [])
+            ]
+        ) {
+            Inbox()
+                .use { inbox ->
+                    val client = LspClient.start(command, { block -> inbox.post(block) })
+                    try {
+                        inbox.until { client.isClosed }
+                        assertTrue(client.error?.message != None)
+                        assertFalse(client.isReady)
+                    } finally {
+                        client.close()
+                        client.join()
+                    }
+                }
+        }
+    }
+}

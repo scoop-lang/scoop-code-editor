@@ -84,9 +84,26 @@ fun preview(text: String, json: String) {
 scoop run extensions/scoop.ui.editor.textmate --example split --release
 ```
 
+## 可选的 LSP 语言服务
+
+[`scoop.lsp`](extensions/scoop.lsp) 负责 stdio、请求与文档同步。[`scoop.ui.editor.lsp`](extensions/scoop.ui.editor.lsp) 把诊断、悬停、定义跳转、纯文本补全和折叠接入现有编辑器，还提供按需请求行内提示和 CodeLens 的接口。编辑器核心不依赖服务器。宿主按工作区管理客户端，按 URI 绑定文档，再为每个视图单独挂接动作。[接口与生命周期](docs/LANGUAGE-EXTENSIONS.md#3-lsp-客户端)
+
+将 `scoop-lsp` 放在 `PATH` 中，安装 Scoop GUI 组件后，在仓库根目录运行 [TextMate 与 LSP 组合示例](extensions/scoop.ui.editor.lsp/examples/language)。
+
+```sh
+scoop run extensions/scoop.ui.editor.lsp --example language --release
+```
+
+两栏共享[示例工程](extensions/scoop.ui.editor.lsp/examples/language/sample/src/main.scoop)的内存副本。工具栏操作左栏，编辑不会写回磁盘。
+
+1. 光标初始停在 `greet` 的调用处。点击 **左栏悬停** 查看函数签名，再点 **转到定义**。
+2. 把光标移到 `message.charLength` 的成员名上，点 **补全**，选择 `byteLength`，再从右栏撤销。
+3. 保留点号并删掉 `charLength`，观察两个视图的诊断，撤销后确认诊断消失。点击 **更新折叠** 读取函数的折叠范围。
+4. 点击 **关闭语言服务**，继续编辑。两栏仍共享撤销历史和 TextMate 着色。
+
 ## 本地验证
 
-宿主需要安装 Scoop 工具链和当前平台的 GUI 组件。2026-12-13 在 macOS arm64 使用 Scoop `0.1.0-alpha.3`（`8efe3a6de`）完成 Release 验收。88 项 AppKit 测试、12 项性能测量、2 项 Playground 测试和 28 项 TextMate 库及示例测试全部通过。Playground 和 TextMate 双视图示例均通过原生构建。[原生无障碍接口](https://github.com/scoop-lang/scoop/pull/219) · [视口滚动条](https://github.com/scoop-lang/scoop/pull/222) · [跨 Cone 泛型修复](https://github.com/scoop-lang/scoop/pull/225)
+宿主需要安装 Scoop 工具链和当前平台的 GUI 组件。2026-12-14 在 macOS arm64 使用 Scoop `0.1.0-alpha.3`（`8efe3a6de`）完成 Release 验收。90 项 AppKit 回归、12 项性能测量、2 项 Playground 测试、28 项 TextMate 测试和 27 项 LSP 测试全部通过，包含两个扩展示例的测试。[原生无障碍接口](https://github.com/scoop-lang/scoop/pull/219) · [视口滚动条](https://github.com/scoop-lang/scoop/pull/222) · [跨 Cone 泛型修复](https://github.com/scoop-lang/scoop/pull/225)
 
 `validation/appkit.sh` 在当前 macOS 桌面会话中以前台应用运行测试，覆盖真实原生输入、拖选、窗口焦点和辅助技术。可按用例或测试容器名称筛选。性能测量比较十万短行和同字节数的单条长行，分别在普通及开启扩展时各启动三个新进程。[本机测量结果](docs/PERFORMANCE.md)
 
@@ -98,13 +115,22 @@ scoop test . --example playground --release
 ./validation/appkit.sh benchmark
 ```
 
-两个扩展各有独立的 Cone。下面的测试使用内置样本，无需 Node.js 或语言服务器。
+两个 TextMate 扩展各有独立的 Cone。下面的测试使用内置样本，无需 Node.js 或语言服务器。
 
 ```sh
 scoop test extensions/scoop.textmate --release
 scoop test extensions/scoop.ui.editor.textmate --release
 scoop test extensions/scoop.ui.editor.textmate --example split --release
 scoop build extensions/scoop.ui.editor.textmate --examples --release
+```
+
+LSP 适配库使用模拟服务器。协议库的进程测试和组合示例的端到端测试会启动真实的 `scoop-lsp --stdio`。
+
+```sh
+scoop test extensions/scoop.lsp --release
+scoop test extensions/scoop.ui.editor.lsp --release
+scoop test extensions/scoop.ui.editor.lsp --example language --release
+scoop build extensions/scoop.ui.editor.lsp --examples --release
 ```
 
 Linux 和 Windows 的原生协议用例需要一个独立客户端。先运行常规测试，再从仓库根目录启动相应客户端。[桌面协议验证入口](validation/desktop.py)

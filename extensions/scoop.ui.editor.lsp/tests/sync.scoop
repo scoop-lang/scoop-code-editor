@@ -1,0 +1,144 @@
+package scoop.ui.editor.lsp
+
+import scoop.json.*
+import scoop.lsp.*
+import scoop.test.*
+import scoop.ui.editor.*
+import scoop.window.Utf8Range
+
+private fun CodeDocument.replace(a: Long, b: Long, value: String) {
+    assertEquals(CodeEditResult.Applied, applyEdits(version, [CodeEdit(Utf8Range(a, b), value)]))
+}
+
+@Test
+private class SynchronizationTests {
+    @Test
+    fun openAfterHandshakeUsesLatestTextAndTwoViewsShareOneBinding() {
+        Peer()
+            .use { peer ->
+                val doc = CodeDocument("one")
+                val file = peer.bind(doc)
+                val left = CodeEditorState(doc)
+                val right = CodeEditorState(doc)
+                val a = LspEditor.attach(file, left)
+                val b = LspEditor.attach(file, right)
+                doc.replace(0L, 3L, "two")
+                assertEquals(0L, peer.sent.size)
+                assertFalse(a.showHover())
+                peer.start()
+                assertTrue(file === peer.bind(doc))
+                assertFailsWith<IllegalArgumentException> { peer.bind(CodeDocument("other")) }
+                assertFailsWith<IllegalArgumentException> {
+                    LspDocument.open(peer.client, uri, "other", doc)
+                }
+                assertEquals(1L, peer.count("textDocument/didOpen"))
+                assertEquals(0L, peer.count("textDocument/didChange"))
+                assertEquals("two", peer.last.arg("textDocument").getField("text").asString())
+                left.close()
+                assertTrue(a.isClosed)
+                assertFalse(b.isClosed)
+                assertEquals(0L, peer.count("textDocument/didClose"))
+                doc.replace(0L, 3L, "three")
+                assertEquals(1L, peer.count("textDocument/didChange"))
+                file.saved()
+                assertEquals("three", peer.last.arg("text").asString())
+                right.close()
+                assertEquals(0L, peer.count("textDocument/didClose"))
+                file.close()
+                file.close()
+                assertEquals(1L, peer.count("textDocument/didClose"))
+                doc.replace(0L, 5L, "four")
+                assertEquals(1L, peer.count("textDocument/didChange"))
+                val reopened = peer.bind(doc)
+                assertEquals(3L, reopened.version)
+                assertEquals("four", peer.last.arg("textDocument").getField("text").asString())
+            }
+    }
+
+    @Test
+    fun reversesDisjointUtf16ChangesAndUndoRedoAdvanceVersions() {
+        Peer()
+            .use { peer ->
+                peer.start()
+                val doc = CodeDocument("a🙂b")
+                val file = peer.bind(doc)
+                CodeEditorState(doc)
+                    .use { editor ->
+                        val edits = [
+                            CodeEdit(Utf8Range(0L, 1L), "aa"),
+                            CodeEdit(Utf8Range(5L, 6L), "c")
+                        ]
+                        assertEquals(
+                            CodeEditResult.Applied,
+                            editor.executeEdits(doc.version, edits)
+                        )
+                        val change = peer.last
+                        assertEquals(2L, change.arg("contentChanges").size)
+                        assertEquals("c", change.edit(0L).getField("text").asString())
+                        assertEquals(3L, change.edit(0L).edge("start"))
+                        assertEquals(4L, change.edit(0L).edge("end"))
+                        assertEquals("aa", change.edit(1L).getField("text").asString())
+                        assertEquals(0L, change.edit(1L).edge("start"))
+                        assertEquals(1L, change.edit(1L).edge("end"))
+                        assertEquals(2L, file.version)
+                        assertEquals(CodeEditResult.Applied, editor.undo())
+                        assertEquals(3L, file.version)
+                        assertEquals(4L, peer.last.edit(0L).edge("start"))
+                        assertEquals(CodeEditResult.Applied, editor.redo())
+                        assertEquals(4L, file.version)
+                        assertEquals(3L, peer.count("textDocument/didChange"))
+                    }
+            }
+    }
+
+    @Test
+    fun joinsAdjacentChangesAndFallsBackToWholeKnownRangeAtCrLfSplit() {
+        Peer()
+            .use { peer ->
+                peer.start(encoding = "utf-8")
+                val doc = CodeDocument("中x\r\n🙂")
+                peer.bind(doc)
+                val edits = [CodeEdit(Utf8Range(0L, 3L), "a"), CodeEdit(Utf8Range(3L, 4L), "bc")]
+                assertEquals(CodeEditResult.Applied, doc.applyEdits(doc.version, edits))
+                assertEquals(1L, peer.last.arg("contentChanges").size)
+                assertEquals("abc", peer.last.edit(0L).getField("text").asString())
+                assertEquals(4L, peer.last.edit(0L).edge("end"))
+                doc.replace(4L, 4L, "z")
+                val change = peer.last.edit(0L)
+                assertEquals("abc\rz\n🙂", change.getField("text").asString())
+                assertEquals(0L, change.edge("start"))
+                assertEquals(1L, change.getField("range").getField("end").getField("line").asLong())
+                assertEquals(4L, change.edge("end"))
+            }
+    }
+
+    @Test
+    fun obeysFullNoneAndSaveCapabilities() {
+        Peer()
+            .use { peer ->
+                peer.start("""{"openClose":false,"change":1,"save":true}""")
+                val doc = CodeDocument("🙂")
+                val file = peer.bind(doc)
+                doc.replace(4L, 4L, "!")
+                val change = peer.last.edit(0L)
+                assertFalse(change.containsKey("range"))
+                assertEquals("🙂!", change.getField("text").asString())
+                file.saved()
+                assertEquals(1L, peer.count("textDocument/didSave"))
+                assertFalse(peer.last.getField("params").containsKey("text"))
+                file.close()
+                assertEquals(0L, peer.count("textDocument/didOpen"))
+                assertEquals(0L, peer.count("textDocument/didClose"))
+            }
+        Peer()
+            .use { peer ->
+                peer.start("0")
+                val doc = CodeDocument("x")
+                val file = peer.bind(doc)
+                doc.replace(0L, 1L, "y")
+                file.saved()
+                file.close()
+                assertEquals(2L, peer.sent.size)
+            }
+    }
+}

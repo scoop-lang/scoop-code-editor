@@ -1,0 +1,112 @@
+package scoop.examples.language
+
+import scoop.collections.*
+import scoop.lsp.*
+import scoop.platform.env.currentDirectory
+import scoop.platform.fs.*
+import scoop.text.*
+import scoop.textmate.*
+import scoop.ui.*
+import scoop.ui.editor.*
+import scoop.ui.editor.lsp.*
+import scoop.ui.editor.textmate.*
+import scoop.url.PercentEncoding
+
+private val grammarJson = """{
+    "scopeName":"source.scoop",
+    "patterns":[
+      {"match":"//.*","name":"comment.line"},
+      {"begin":"\"","end":"\"","name":"string.quoted",
+       "patterns":[{"match":"\\\\.","name":"constant.character.escape"}]},
+      {"match":"\\b(fun|package|public|return|val|var)\\b","name":"keyword.control"},
+      {"match":"\\b(String|Int|Long)\\b","name":"storage.type"}
+    ]
+}"""
+
+private fun sampleRoot(): Path {
+    val cwd = currentDirectory()
+    for (
+        name in [
+            "extensions/scoop.ui.editor.lsp/examples/language/sample",
+            "examples/language/sample",
+            "sample"
+        ]
+    ) {
+        val root = cwd.resolve(Path.fromString(name))
+        if (root.resolve(Path.fromString("src/main.scoop")).exists()) return root
+    }
+    throw IllegalStateException(Some("Run the language example from the repository root"))
+}
+
+private fun fileUri(path: Path): String {
+    val name = path.decodeUtf8().replace('\\', '/')
+    val encoded = PercentEncoding.encode(name).replace("%2F", "/").replace("%3A", ":")
+    return if (name.startsWith("/")) "file://" + encoded else "file:///" + encoded
+}
+
+/** The file is opened as an in-memory overlay. Editing the demo never writes the sample. */
+internal class LanguageSession(post: (() -> Unit) -> Boolean) : Closeable {
+    private val root = sampleRoot()
+    private val source = root.resolve(Path.fromString("src/main.scoop"))
+    private val grammar = TextMateGrammar.loadJson(grammarJson)
+    val document = CodeDocument(
+        source.readText(),
+        Some(scoopCodeLanguage().withTextMate(TextMateTokenizer(grammar)))
+    )
+    val left = CodeEditorState(document)
+    val right = CodeEditorState(document)
+    val status = state("正在连接 scoop-lsp…")
+    val client = LspClient
+        .start(
+            LspCommand("scoop-lsp", ["--stdio"]),
+            { job ->
+                post {
+                    job();
+                    updateStatus()
+                }
+            },
+            rootUri = Some(fileUri(root))
+        )
+    val binding = LspDocument.open(client, fileUri(source), "scoop", document)
+    val primary = LspEditor.attach(binding, left)
+    private val peer = LspEditor.attach(binding, right)
+    private var closing = false
+
+    init {
+        left.options = CodeEditorOptions(theme = lightCodeTheme())
+        right.options = CodeEditorOptions(theme = darkCodeTheme())
+        left.setSelections([CodeSelection.caret(document.lineRange(7L).start + 19L)])
+    }
+
+    private fun updateStatus() {
+        status.value = if (client.isClosed)
+            "仅本地着色"
+        else if (binding.isOpen)
+            f"scoop-lsp · ${binding.diagnostics.size} 条诊断"
+        else
+            "正在连接 scoop-lsp…"
+    }
+
+    fun stop(done: () -> Unit) {
+        if (closing) return
+        closing = true
+        binding.close()
+        if (client.isReady)
+            client.shutdown().onComplete { _ -> done() }
+        else {
+            client.close();
+            done()
+        }
+        updateStatus()
+    }
+
+    public override fun close() {
+        binding.close()
+        left.close()
+        right.close()
+        document.language = None
+        grammar.close()
+        client.close()
+        client.join()
+    }
+}

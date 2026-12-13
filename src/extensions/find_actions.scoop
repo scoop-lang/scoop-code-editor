@@ -20,6 +20,12 @@ private fun CodeDocument.wordRanges(line: Long, pattern: String): Array<Utf8Rang
     return words.toArray()
 }
 
+/** Find the word at the cursor, including a word ending exactly at the cursor. */
+public fun CodeDocument.wordRangeAt(offset: Long): Utf8Range = wordRangeAt(
+    offset,
+    language?.wordPattern ?: defaultWordPattern
+)
+
 internal fun CodeDocument.wordRangeAt(offset: Long, pattern: String): Utf8Range {
     var left = Utf8Range(offset, offset)
     for (w in wordRanges(positionAt(offset).line, pattern)) {

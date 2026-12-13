@@ -9,6 +9,47 @@ import scoop.window.*
 @Test
 private class CodeExtensionTests {
     @Test
+    fun wordAtCursorUsesLanguageRulesAndAnEmptyRangeInWhitespace() {
+        val doc = CodeDocument("中 foo-bar  ", Some(CodeLanguage(wordPattern = "[a-z-]+")))
+        assertEquals(Utf8Range(4L, 11L), doc.wordRangeAt(7L))
+        assertEquals(Utf8Range(4L, 11L), doc.wordRangeAt(11L))
+        assertEquals(Utf8Range(12L, 12L), doc.wordRangeAt(12L))
+        doc.language = None
+        assertEquals(Utf8Range(0L, 3L), doc.wordRangeAt(3L))
+    }
+
+    @Test
+    fun closingAViewNotifiesOnlyItsActiveSubscribersOnce() {
+        val doc = CodeDocument()
+        val first = CodeEditorState(doc)
+        val second = CodeEditorState(doc)
+        val seen = ArrayList<String>()
+        first
+            .onClose {
+                seen.add("removed");
+                Unit
+            }
+            .close()
+        first
+            .onClose {
+                seen.add("first");
+                Unit
+            }
+        second
+            .onClose {
+                seen.add("second");
+                Unit
+            }
+        first.close()
+        first.close()
+        assertEquals(1L, seen.size)
+        assertEquals("first", seen[0L])
+        assertFailsWith<IllegalStateException> { first.onClose { fail() } }
+        second.close()
+        assertEquals("second", seen[1L])
+    }
+
+    @Test
     fun streamingLiteralSearchMatchesAcrossPiecesAndReplaceAllHasOneUndo() {
         val start = "x".repeat(4094L)
         val doc = CodeDocument(start + "abababa-ababa")

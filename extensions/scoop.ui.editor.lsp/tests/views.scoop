@@ -1,0 +1,182 @@
+package scoop.ui.editor.lsp
+
+import scoop.collections.*
+import scoop.lsp.*
+import scoop.test.*
+import scoop.ui.editor.*
+import scoop.window.Utf8Range
+
+private val hover = """{"contents":{"kind":"plaintext","value":"hello"}}"""
+
+@Test
+private class ViewTests {
+    @Test
+    fun hoverIsViewLocalAndSupersededRequestsCannotReopenThePopup() {
+        Peer()
+            .use { peer ->
+                peer.start()
+                val doc = CodeDocument("hello")
+                val file = peer.bind(doc)
+                val left = CodeEditorState(doc)
+                val right = CodeEditorState(doc)
+                val a = LspEditor.attach(file, left)
+                val b = LspEditor.attach(file, right)
+                assertTrue(left.runAction("lsp.hover"))
+                val old = peer.id
+                assertTrue(a.showHover())
+                val latest = peer.id
+                peer.reply(latest, hover)
+                assertEquals(Some("hello"), a.hoverText)
+                assertEquals(None, b.hoverText)
+                assertTrue(left.runAction("lsp.dismiss"))
+                peer.reply(old, hover)
+                assertEquals(None, a.hoverText)
+                a.showHover()
+                val moved = peer.id
+                left.setSelections([CodeSelection.caret(2L)])
+                peer.reply(moved, hover)
+                assertEquals(None, a.hoverText)
+                a.showHover()
+                val edited = peer.id
+                doc.applyEdits(doc.version, [CodeEdit(Utf8Range(4L, 5L), "x")])
+                peer.reply(edited, hover)
+                assertEquals(None, a.hoverText)
+                a.showHover()
+                val closed = peer.id
+                left.close()
+                peer.reply(closed, hover)
+                assertEquals(None, a.hoverText)
+                assertTrue(peer.count("$/cancelRequest") >= 4L)
+                assertTrue(b.showHover())
+                peer.reply(peer.id, hover)
+                assertEquals(Some("hello"), b.hoverText)
+                peer.client.disconnected("gone")
+                assertTrue(b.isClosed)
+                assertEquals(None, b.hoverText)
+                assertFalse(right.canRunAction("lsp.hover"))
+                assertEquals(CodeEditResult.Applied, right.typeText("x"))
+                right.close()
+            }
+    }
+
+    @Test
+    fun definitionsUseUtf16PositionsAndDelegateOtherFilesAndMultipleTargets() {
+        Peer()
+            .use { peer ->
+                peer.start()
+                val doc = CodeDocument("🙂abc")
+                val file = peer.bind(doc)
+                val opened = ArrayList<Long>()
+                CodeEditorState(doc)
+                    .use { editor ->
+                        val view = LspEditor
+                            .attach(
+                                file,
+                                editor,
+                                Some(
+                                    { locations, encoding ->
+                                        assertEquals(LspEncoding.Utf16, encoding)
+                                        opened.add(locations.size)
+                                        Unit
+                                    }
+                                )
+                            )
+                        val local = f"{\"uri\":\"${uri}\",\"range\":${wireRange(2L, 5L)}}"
+                        val other = f"{\"uri\":\"file:///other\",\"range\":${wireRange(0L, 3L)}}"
+                        assertTrue(view.goToDefinition())
+                        peer.reply(peer.id, local)
+                        assertEquals(Utf8Range(4L, 7L), editor.selections.primary.range)
+                        view.goToDefinition()
+                        assertEquals(5L, peer.last.arg("position").getField("character").asLong())
+                        peer.reply(peer.id, other)
+                        view.goToDefinition()
+                        peer.reply(peer.id, "[" + local + "," + other + "]")
+                        assertEquals(2L, opened.size)
+                        assertEquals(1L, opened[0L])
+                        assertEquals(2L, opened[1L])
+                        assertEquals(Utf8Range(4L, 7L), editor.selections.primary.range)
+                    }
+            }
+    }
+
+    @Test
+    fun completionAndItsImportAreOneEditAndNeverApplyWhenReadOnlyOrStale() {
+        Peer()
+            .use { peer ->
+                peer.start()
+                val doc = CodeDocument("x foo")
+                val file = peer.bind(doc)
+                CodeEditorState(doc)
+                    .use { state ->
+                        state.setSelections([CodeSelection.caret(5L)])
+                        val view = LspEditor.attach(file, state)
+                        val item = """[{"label":"food","textEdit":{"range":""" +
+                            wireRange(2L, 5L) +
+                            ""","newText":"food"},"additionalTextEdits":[{"range":""" +
+                            wireRange(0L, 0L) +
+                            ""","newText":"import lib\n"}]}]"""
+                        assertTrue(view.complete())
+                        peer.reply(peer.id, item)
+                        assertEquals("food", view.suggestions[0L].label)
+                        state.readOnly = true
+                        assertEquals(CodeEditResult.ReadOnly, view.acceptCompletion())
+                        state.readOnly = false
+                        assertEquals(CodeEditResult.Applied, view.acceptCompletion())
+                        assertEquals("import lib\nx food", doc.snapshot().text())
+                        assertEquals(1L, peer.count("textDocument/didChange"))
+                        assertEquals(CodeEditResult.Applied, state.undo())
+                        assertEquals("x foo", doc.snapshot().text())
+                        assertFalse(state.canUndo)
+                        view.complete()
+                        peer.reply(peer.id, item)
+                        state.setSelections([CodeSelection.caret(0L)])
+                        assertEquals(CodeEditResult.Stale, view.acceptCompletion())
+                        assertEquals("x foo", doc.snapshot().text())
+                        state.setSelections([CodeSelection.caret(5L)])
+                        view.complete()
+                        peer.reply(peer.id, """[{"label":"foot"}]""")
+                        assertEquals(CodeEditResult.Applied, view.acceptCompletion())
+                        assertEquals("x foot", doc.snapshot().text())
+                        state.setSelections([CodeSelection.caret(0L), CodeSelection.caret(2L)])
+                        assertFalse(view.complete())
+                    }
+            }
+    }
+
+    @Test
+    fun manualFoldsSurviveRefreshAndAnnotationsIgnoreStaleReplies() {
+        Peer()
+            .use { peer ->
+                peer.start()
+                val doc = CodeDocument("a\nb\nc\nd")
+                val file = peer.bind(doc)
+                CodeEditorState(doc)
+                    .use { state ->
+                        val view = LspEditor.attach(file, state)
+                        state.folding.addManual(CodeFoldRange(2L, 3L))
+                        assertTrue(file.refreshFolds())
+                        peer.reply(peer.id, """[{"startLine":0,"endLine":1}]""")
+                        assertTrue(state.folding.fold(0L))
+                        assertTrue(view.refreshHints(Utf8Range(0L, doc.byteLength)))
+                        peer
+                            .reply(
+                                peer.id,
+                                """[{"position":{"line":0,"character":0},"label":"hint"}]"""
+                            )
+                        assertTrue(view.refreshLenses { _ -> fail() })
+                        val id = peer.id
+                        doc.applyEdits(doc.version, [CodeEdit(Utf8Range(1L, 1L), "x")])
+                        peer
+                            .reply(
+                                id,
+                                """[{"range":""" +
+                                    wireRange(0L, 1L) +
+                                    ""","command":{"title":"view","command":"show"}}]"""
+                            )
+                        assertFalse(state.canRunAction("lens.focus"))
+                        file.close()
+                        assertEquals(1L, state.folding.manualRanges().size)
+                    }
+            }
+    }
+}

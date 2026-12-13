@@ -1,0 +1,285 @@
+package scoop.ui.editor.lsp
+
+import scoop.collections.*
+import scoop.lsp.*
+import scoop.ui.*
+import scoop.ui.component.*
+import scoop.ui.editor.*
+import scoop.window.Utf8Range
+
+/** Each view owns its actions, request target and popup. The document owns synchronization. */
+public class LspEditor private constructor(
+    public val binding: LspDocument,
+    public val state: CodeEditorState,
+    private val openLocation: ((Array<LspLocation>, LspEncoding) -> Unit)?
+) : Closeable {
+    private val registrations = ArrayList<Closeable>()
+    private var closed = false
+    private var popup: Closeable? = None
+    private var cancel: (() -> Unit)? = None
+    private var active = 0L
+    private var hover: String? = None
+    private var targets: Array<LspLocation> = []
+    private var error: LspError? = None
+    private var options: Array<LspCompletion> = []
+    private var optionSnapshot: CodeSnapshot? = None
+    private var optionIndex = 0L
+    internal val annotations = Annotations(this)
+
+    public val isClosed: Boolean get() = closed
+    public val hoverText: String? get() = hover
+    public val locations: Array<LspLocation> get() = targets
+    public val suggestions: Array<LspCompletion> get() = options
+    public val lastError: LspError? get() = error
+    private val client: LspClient get() = binding.client
+    private val cursor: Long get() = state.selections.primary.cursor.byteOffset
+
+    public companion object {
+        public fun attach(
+            binding: LspDocument,
+            state: CodeEditorState,
+            openLocation: ((Array<LspLocation>, LspEncoding) -> Unit)? = None
+        ): LspEditor {
+            if (binding.isClosed || binding.document !== state.document)
+                throw IllegalArgumentException(Some("Expected a live binding for this document"))
+            for (view in binding.views)
+                if (view.state === state)
+                    throw IllegalArgumentException(Some("View already attached"))
+            val view = LspEditor(binding, state, openLocation)
+            try {
+                view.install()
+                binding.views.add(view)
+                return view
+            } catch (error: Throwable) {
+                view.close()
+                throw error
+            }
+        }
+    }
+
+    private fun install() {
+        registrations.add(state.onClose { close() })
+        registrations.add(state.onSelectionChange { _ -> dismiss() })
+        registrations
+            .add(
+                state
+                    .addAction(
+                        "lsp.hover", "Show hover",
+                        enabled = { _ -> binding.isOpen && client.capabilities!!.hover }
+                    ) { _ ->
+                        showHover();
+                        Unit
+                    }
+            )
+        registrations
+            .add(
+                state
+                    .addAction(
+                        "lsp.definition", "Go to definition",
+                        enabled = { _ -> binding.isOpen && client.capabilities!!.definition }
+                    ) { _ ->
+                        goToDefinition();
+                        Unit
+                    }
+            )
+        registrations
+            .add(
+                state
+                    .addAction(
+                        "lsp.complete", "Complete",
+                        enabled = { editor ->
+                            binding.isOpen &&
+                                client.capabilities!!.completion &&
+                                !editor.readOnly &&
+                                editor.selections.values.size ==
+                                1L
+                        }
+                    ) { _ ->
+                        complete();
+                        Unit
+                    }
+            )
+        registrations
+            .add(
+                state
+                    .addAction(
+                        "lsp.dismiss", "Dismiss language popup",
+                        enabled = { _ -> hover != None || options.size > 0L || active != 0L }
+                    ) { _ -> dismiss() }
+            )
+    }
+
+    private fun <T> query(
+        action: String,
+        send: (LspPosition) -> LspRequest<T>,
+        accept: (T, CodeSnapshot, Long) -> Unit
+    ): Boolean {
+        if (closed || !state.canRunAction(action)) return false
+        dismiss()
+        val snapshot = state.document.snapshot()
+        val offset = cursor
+        val position = snapshot.lspPosition(offset, binding.encoding) ?: return false
+        val request = send(position)
+        active = request.id
+        cancel = Some({ request.cancel() })
+        request
+            .onComplete { outcome ->
+                if (active == request.id) {
+                    active = 0L
+                    cancel = None
+                    if (!closed &&
+                        binding.isOpen &&
+                        state.document.version ==
+                        snapshot.version &&
+                        cursor ==
+                        offset &&
+                        state.canRunAction(action)
+                    ) {
+                        when (outcome) {
+                            case Success(val result) -> accept(result, snapshot, offset)
+                            case Failure(val reason) -> error = Some(reason)
+                        }
+                    }
+                }
+            }
+        return true
+    }
+
+    public fun showHover(): Boolean = query<LspHover?>(
+        "lsp.hover",
+        { point -> client.hover(binding.uri, point) },
+        { result, _, offset ->
+            val text = result?.text ?: ""
+            if (text != "" && state.document.diagnosticsAt(offset).size == 0L) {
+                hover = Some(text)
+                popup = Some(state.addContentWidget(offset, card(label(text))))
+            }
+        }
+    )
+
+    public fun goToDefinition(): Boolean = query<Array<LspLocation>>(
+        "lsp.definition",
+        { point -> client.definition(binding.uri, point) },
+        { result, snapshot, _ ->
+            if (result.size == 1L && result[0L].uri == binding.uri) {
+                val range = snapshot.lspRange(result[0L].range, binding.encoding)
+                when (range) {
+                    case Some(val location) -> {
+                        state.setSelections([CodeSelection.offsets(location.start, location.end)])
+                        state.revealRange(location)
+                    }
+
+                    case None -> Unit
+                }
+            } else if (result.size > 0L) {
+                targets = result
+                openLocation?.invoke(result, binding.encoding)
+            }
+        }
+    )
+
+    public fun complete(): Boolean = query<Array<LspCompletion>>(
+        "lsp.complete",
+        { point -> client.completion(binding.uri, point) },
+        { result, snapshot, _ ->
+            if (result.size > 0L) {
+                optionSnapshot = Some(snapshot)
+                options = result
+                displayOption(0L)
+            }
+        }
+    )
+
+    private fun displayOption(index: Long) {
+        popup?.close()
+        optionIndex = index
+        val shown = options
+        val count = shown.size
+        val choose = button(
+            options[index].label,
+            {
+                if (options === shown) acceptCompletion(index)
+                Unit
+            }
+        )
+        val next = button(
+            f"${index + 1L}/${count} ›",
+            { if (options === shown) displayOption((index + 1L) % count) }
+        )
+        val content = row {
+            item(choose)
+            if (count > 1L) item(next)
+        }
+        popup = Some(state.addContentWidget(cursor, content))
+    }
+
+    public fun acceptCompletion(): CodeEditResult = acceptCompletion(optionIndex)
+
+    public fun acceptCompletion(index: Long): CodeEditResult {
+        val snapshot = optionSnapshot ?: return CodeEditResult.Stale
+        if (closed || !binding.isOpen || snapshot.version != state.document.version)
+            return CodeEditResult.Stale
+        if (state.readOnly) return CodeEditResult.ReadOnly
+        if (!state.canRunAction("lsp.complete")) return CodeEditResult.Busy
+        if (index < 0L || index >= options.size) return CodeEditResult.Invalid
+        val choice = options[index]
+        val range = choice.range ?: defaultRange(snapshot) ?: return CodeEditResult.Invalid
+        val edits = ArrayList<LspTextEdit>()
+        edits.add(LspTextEdit(range, choice.insertText))
+        for (edit in choice.additionalEdits)
+            edits.add(edit)
+        val result = state.applyLspEdits(snapshot, binding.encoding, edits)
+        if (result == CodeEditResult.Unchanged) dismiss()
+        return result
+    }
+
+    private fun defaultRange(snapshot: CodeSnapshot): LspRange? {
+        val selected = state.selections.primary.range
+        val start = if (selected.start == selected.end)
+            state.document.wordRangeAt(cursor).start
+        else
+            selected.start
+        val a = snapshot.lspPosition(start, binding.encoding) ?: return None
+        val b = snapshot.lspPosition(selected.end, binding.encoding) ?: return None
+        return Some(LspRange(a, b))
+    }
+
+    public fun dismiss() {
+        active = 0L
+        val pending = cancel
+        cancel = None
+        popup?.close()
+        popup = None
+        hover = None
+        options = []
+        optionSnapshot = None
+        targets = []
+        error = None
+        pending?.invoke()
+    }
+
+    internal fun diagnosticsChanged() {
+        if (hover != None && state.document.diagnosticsAt(cursor).size > 0L) dismiss()
+    }
+
+    internal fun edited() {
+        dismiss()
+        annotations.invalidate()
+    }
+
+    public override fun close() {
+        if (closed) return
+        closed = true
+        for (handle in registrations)
+            handle.close()
+        registrations.clear()
+        for (i in 0L..<binding.views.size) {
+            if (binding.views[i] === this) {
+                binding.views.removeAt(i)
+                break
+            }
+        }
+        dismiss()
+        annotations.close()
+    }
+}

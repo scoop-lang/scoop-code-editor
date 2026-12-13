@@ -1,0 +1,101 @@
+package scoop.ui.editor.lsp
+
+import scoop.lsp.*
+import scoop.test.*
+import scoop.ui.editor.*
+import scoop.window.Utf8Range
+
+@Test
+private class LifecycleTests {
+    @Test
+    fun publishedDiagnosticTakesPrecedenceOverLanguageHover() {
+        Peer()
+            .use { peer ->
+                peer.start()
+                val doc = CodeDocument("hello")
+                val file = peer.bind(doc)
+                CodeEditorState(doc)
+                    .use { state ->
+                        val editor = LspEditor.attach(file, state)
+                        val result = """{"contents":"type"}"""
+                        assertTrue(editor.showHover())
+                        peer.reply(peer.id, result)
+                        assertEquals(Some("type"), editor.hoverText)
+                        val items = """[{"message":"bad","range":""" + wireRange(0L, 3L) + "}]"
+                        peer.diagnostics(Some(file.version), items)()
+                        assertEquals(None, editor.hoverText)
+                        assertTrue(editor.showHover())
+                        peer.reply(peer.id, result)
+                        assertEquals(None, editor.hoverText)
+                        assertEquals("bad", doc.diagnosticsAt(1L)[0L].detail.message)
+                    }
+            }
+    }
+
+    @Test
+    fun lensResolutionEchoesDataCancelsOutstandingJobsAndNeverExecutesACommand() {
+        Peer()
+            .use { peer ->
+                peer.start()
+                val doc = CodeDocument("one\ntwo")
+                val file = peer.bind(doc)
+                CodeEditorState(doc)
+                    .use { state ->
+                        val editor = LspEditor.attach(file, state)
+                        val pending = """{"data":123,"range":""" + wireRange(0L, 2L) + "}"
+                        val resolved =
+                            """{"command":{"title":"test","command":"unknown"},"range":""" +
+                                wireRange(0L, 2L) +
+                                "}"
+                        assertTrue(editor.refreshLenses { _ -> fail() })
+                        peer.reply(peer.id, "[" + pending + "," + resolved + "]")
+                        assertEquals("codeLens/resolve", peer.last.getField("method").asString())
+                        assertEquals(123L, peer.last.arg("data").asLong())
+                        peer.reply(peer.id, resolved)
+                        assertEquals(1L, peer.count("codeLens/resolve"))
+                        assertTrue(editor.refreshLenses { _ -> fail() })
+                        peer.reply(peer.id, "[" + pending + "," + pending + "]")
+                        val last = peer.id
+                        assertEquals(3L, peer.count("codeLens/resolve"))
+                        peer.reply(last, resolved)
+                        doc.applyEdits(doc.version, [CodeEdit(Utf8Range(3L, 3L), "x")])
+                        assertEquals(1L, peer.count("$/cancelRequest"))
+                        peer.reply(last - 1L, resolved)
+                        assertEquals(0L, peer.count("workspace/executeCommand"))
+                    }
+            }
+    }
+
+    @Test
+    fun reconnectOpensTheLatestSnapshotAndOldRepliesCannotReachNewBindings() {
+        val doc = CodeDocument("old")
+        CodeEditorState(doc)
+            .use { state ->
+                Peer()
+                    .use { old ->
+                        old.start()
+                        val original = LspEditor.attach(old.bind(doc), state)
+                        original.showHover()
+                        val request = old.id
+                        old.client.disconnected("restarting")
+                        assertTrue(original.isClosed)
+                        doc.applyEdits(doc.version, [CodeEdit(Utf8Range(0L, 3L), "fresh")])
+                        Peer()
+                            .use { next ->
+                                next.start()
+                                val current = LspEditor.attach(next.bind(doc), state)
+                                assertEquals(
+                                    "fresh",
+                                    next.last.arg("textDocument").getField("text").asString()
+                                )
+                                assertEquals(0L, next.count("textDocument/didChange"))
+                                old.reply(request, """{"contents":"old"}""")
+                                assertEquals(None, current.hoverText)
+                                current.showHover()
+                                next.reply(next.id, """{"contents":"current"}""")
+                                assertEquals(Some("current"), current.hoverText)
+                            }
+                    }
+            }
+    }
+}

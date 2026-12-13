@@ -1,0 +1,81 @@
+package scoop.ui.editor.lsp
+
+import scoop.collections.*
+import scoop.json.*
+import scoop.lsp.*
+import scoop.test.*
+import scoop.ui.editor.*
+
+internal val uri = "file:///work/source.scoop"
+
+internal val syncOptions = """{"openClose":true,"change":2,"save":{"includeText":true}}"""
+
+internal fun JsonValue.getField(name: String): JsonValue = this[name]!!
+
+internal fun JsonValue.arg(name: String): JsonValue = getField("params").getField(name)
+
+internal fun JsonValue.edit(i: Long): JsonValue = arg("contentChanges")[i]
+
+internal fun JsonValue.edge(name: String): Long = getField("range")
+    .getField(name)
+    .getField("character")
+    .asLong()
+
+internal fun wireRange(start: Long, end: Long): String = f"{\"start\":{\"line\":0,\"character\":${
+    start
+}},\"end\":{\"line\":0,\"character\":${end}}}"
+
+internal class Peer : Closeable {
+    val sent = ArrayList<JsonValue>()
+    val client = LspClient(
+        { message ->
+            sent.add(message);
+            Unit
+        }
+    )
+    val last: JsonValue get() = sent[sent.size - 1L]
+    val id: Long get() = last.getField("id").asLong()
+
+    fun count(method: String): Long {
+        var total = 0L
+        for (message in sent)
+            if (message["method"]?.asString() == Some(method)) total += 1L
+        return total
+    }
+
+    fun reply(number: Long, result: String) {
+        val json = f"{\"jsonrpc\":\"2.0\",\"id\":${number},\"result\":${result}}"
+        client.delivery(Json.parse(json))()
+    }
+
+    fun start(sync: String = syncOptions, encoding: String = "utf-16") {
+        val init = client.initialize()
+        val caps = """{"capabilities":{"hoverProvider":true,"definitionProvider":true,
+            "completionProvider":{},"foldingRangeProvider":true,"inlayHintProvider":true,"codeLensProvider":{"resolveProvider":true},
+            "positionEncoding":""" +
+            Json.stringify(JsonValue.fromString(encoding)) +
+            ",\"textDocumentSync\":" +
+            sync +
+            "}}"
+        reply(init.id, caps)
+        assertTrue(client.isReady)
+    }
+
+    fun bind(doc: CodeDocument): LspDocument = LspDocument.open(client, uri, "scoop", doc)
+
+    fun diagnostics(version: Long?, items: String): () -> Unit {
+        val field = when (version) {
+            case Some(val n) -> f"\"version\":${n},";
+            case None -> ""
+        }
+        val params = f"{\"uri\":\"${uri}\",${field}\"diagnostics\":${items}}"
+        val msg = """{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":""" +
+            params +
+            "}"
+        return client.delivery(Json.parse(msg))
+    }
+
+    public override fun close() {
+        client.close()
+    }
+}

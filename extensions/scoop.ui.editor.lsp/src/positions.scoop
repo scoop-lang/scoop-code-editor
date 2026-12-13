@@ -1,0 +1,50 @@
+package scoop.ui.editor.lsp
+
+import scoop.lsp.*
+import scoop.ui.editor.*
+import scoop.window.Utf8Range
+
+private fun width(code: Int): Long = if (code < 128)
+    1L
+else if (code < 2048) 2L else if (code < 65536) 3L else 4L
+
+/** Return None for an offset between CR and LF. The editor validates scalar boundaries. */
+public fun CodeSnapshot.lspPosition(offset: Long, encoding: LspEncoding): LspPosition? {
+    val point = positionAt(offset)
+    if (offsetAt(point) != offset) return None
+    if (encoding == LspEncoding.Utf8) return Some(LspPosition(point.line, point.column))
+    var units = 0L
+    for (ch in read(Utf8Range(offset - point.column, offset)))
+        units += if (ch.code > 65535) 2L else 1L
+    return Some(LspPosition(point.line, units))
+}
+
+/** Clamp overlong columns, but never split a Unicode scalar or a surrogate pair. */
+public fun CodeSnapshot.lspOffset(point: LspPosition, encoding: LspEncoding): Long? {
+    if (point.line < 0L || point.line >= lineCount || point.character < 0L) return None
+    val line = lineRange(point.line)
+    if (encoding == LspEncoding.Utf8) {
+        if (point.character >= line.end - line.start) return Some(line.end)
+        return try {
+            Some(offsetAt(CodePosition(point.line, point.character)))
+        } catch (_: IllegalArgumentException) {
+            None
+        }
+    }
+    var offset = line.start
+    var column = 0L
+    for (ch in read(line)) {
+        if (column == point.character) return Some(offset)
+        column += if (ch.code > 65535) 2L else 1L
+        if (column > point.character) return None
+        offset += width(ch.code)
+    }
+    return Some(line.end)
+}
+
+public fun CodeSnapshot.lspRange(range: LspRange, encoding: LspEncoding): Utf8Range? {
+    val start = lspOffset(range.start, encoding) ?: return None
+    val end = lspOffset(range.end, encoding) ?: return None
+    if (start > end) return None
+    return Some(Utf8Range(start, end))
+}

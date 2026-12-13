@@ -1,0 +1,264 @@
+package scoop.lsp
+
+import scoop.json.*
+import scoop.collections.*
+
+private enum Phase {
+    Idle, Starting, Running, Stopping, Closed
+}
+
+/** All protocol state belongs to a single host thread. A custom transport writes whole JSON messages in order. */
+public class LspClient public constructor(private val write: (JsonValue) -> Unit) : Closeable {
+    private var phase = Phase.Idle
+    private var nextId = 0L
+    private var negotiated: LspCapabilities? = None
+    private val pending = HashMap<Long, (LspResult<JsonValue>) -> Unit>()
+    private val received = AtomicLong(0L)
+    internal val files = HashMap<String, LspFile>()
+    internal val versions = HashMap<String, Long>()
+    internal var process: StdioSession? = None
+    private var failure: LspError? = None
+
+    public val capabilities: LspCapabilities? get() = negotiated
+    public val isReady: Boolean get() = phase == Phase.Running
+    internal val acceptsFiles: Boolean get() = phase != Phase.Stopping && !isClosed
+    public val isClosed: Boolean get() = phase == Phase.Closed
+    public val error: LspError? get() = failure
+    internal val receipt: Long get() = received.load()
+
+    public companion object {
+        /** Launch and initialize asynchronously. Post must enqueue callbacks in order on the owner thread. */
+        public fun start(
+            command: LspCommand,
+            post: (() -> Unit) -> Boolean,
+            rootUri: String? = None,
+            preferred: LspEncoding = LspEncoding.Utf8,
+            onLog: ((String) -> Unit)? = None
+        ): LspClient {
+            val session = StdioSession(command, post, onLog)
+            val client = LspClient({ message -> session.enqueue(message) })
+            client.process = Some(session)
+            session.start(client)
+            client.initialize(rootUri, preferred)
+            return client
+        }
+    }
+
+    public fun initialize(
+        rootUri: String? = None,
+        preferred: LspEncoding = LspEncoding.Utf8
+    ): LspRequest<LspCapabilities> {
+        if (phase != Phase.Idle) throw IllegalStateException(Some("Already initialized"))
+        phase = Phase.Starting
+        val start = send("initialize", initializeParams(rootUri, preferred)) { data ->
+            capabilities(data, preferred)
+        }
+        start
+            .onComplete { reply ->
+                when (reply) {
+                    case Success(val caps) -> {
+                        negotiated = Some(caps)
+                        notify("initialized", obj())
+                        if (!isClosed) {
+                            phase = Phase.Running
+                            for (file in files.values.toList())
+                                file.ready(caps)
+                        }
+                    }
+
+                    case Failure(val error) -> terminate(error)
+                }
+            }
+        return start
+    }
+
+    internal fun <T> request(
+        method: String,
+        params: JsonValue,
+        decode: (JsonValue) -> T
+    ): LspRequest<T> {
+        if (!isReady) throw IllegalStateException(Some("Client is not ready"))
+        return send(method, params, decode)
+    }
+
+    private fun <T> send(method: String, params: JsonValue, decode: (JsonValue) -> T): LspRequest<
+        T
+    > {
+        nextId += 1L
+        val id = nextId
+        val request = LspRequest<T>(id, this)
+        if (isClosed) {
+            request.finish(LspResult.Failure(failure ?: LspError(-32097L, "Client closed")))
+            return request
+        }
+        pending
+            .put(
+                id,
+                { outcome ->
+                    val typed: LspResult<T> = when (outcome) {
+                        case Failure(val error) -> LspResult.Failure(error)
+                        case Success(val data) ->
+                            try {
+                                LspResult.Success(decode(data))
+                            } catch (e: Throwable) {
+                                LspResult
+                                    .Failure(
+                                        LspError(
+                                            -32603L,
+                                            e.reason() ?: "Invalid response"
+                                        )
+                                    )
+                            }
+                    }
+                    request.finish(typed)
+                }
+            )
+        transmit(
+            obj(
+                ("jsonrpc", str("2.0")),
+                ("id", num(id)),
+                ("method", str(method)),
+                ("params", params)
+            )
+        )
+        return request
+    }
+
+    internal fun notify(method: String, params: JsonValue) {
+        transmit(obj(("jsonrpc", str("2.0")), ("method", str(method)), ("params", params)))
+    }
+
+    private fun transmit(message: JsonValue) {
+        if (isClosed) return
+        try {
+            write(message)
+        } catch (e: Throwable) {
+            disconnected(e.reason() ?: "Failed to send message")
+        }
+    }
+
+    internal fun cancel(id: Long) {
+        val finish = pending.remove(id) ?: return
+        notify("$/cancelRequest", obj(("id", num(id))))
+        finish(LspResult.Failure(LspError(-32800L, "Request cancelled")))
+    }
+
+    /** Call on receipt, before scheduling the returned work on the owner thread. */
+    public fun delivery(message: JsonValue): () -> Unit {
+        val ordinal = received.fetchAdd(1L) + 1L
+        return {
+            try {
+                deliver(message, ordinal)
+            } catch (error: DecodingException) {
+                disconnected(error.message ?: "Invalid JSON-RPC message")
+            } catch (error: LspProtocolException) {
+                disconnected(error.detail)
+            }
+        }
+    }
+
+    private fun deliver(message: JsonValue, ordinal: Long) {
+        if (isClosed) return
+        if (message.kind !=
+            JsonValueKind.Object ||
+            message.optional("jsonrpc")?.asString() !=
+            Some("2.0")
+        ) {
+            disconnected("Invalid JSON-RPC envelope")
+            return
+        }
+        val method = message.optional("method")?.asString()
+        val id = message.optional("id")
+        if (method != None) {
+            if (message.containsKey("id")) {
+                val error = obj(("code", num(-32601L)), ("message", str("Method not found")))
+                transmit(
+                    obj(
+                        ("jsonrpc", str("2.0")),
+                        ("id", id ?: JsonValue.nullValue()),
+                        ("error", error)
+                    )
+                )
+            } else if (isReady && method == Some("textDocument/publishDiagnostics")) {
+                diagnostics(message, ordinal)
+            }
+            return
+        }
+        val key = id ?: return
+        if (key.kind != JsonValueKind.Number) return
+        val finish = pending.remove(key.asLong()) ?: return
+        val outcome: LspResult<JsonValue> = try {
+            val error = message.optional("error")
+            if (error?.kind == Some(JsonValueKind.Object)) {
+                LspResult
+                    .Failure(
+                        LspError(
+                            error!!.field("code").asLong(),
+                            error!!.field("message").asString()
+                        )
+                    )
+            } else
+                LspResult.Success(message.field("result"))
+        } catch (e: Throwable) {
+            LspResult.Failure(LspError(-32603L, e.reason() ?: "Invalid response"))
+        }
+        finish(outcome)
+    }
+
+    private fun cancelAll(error: LspError) {
+        val active = pending.values.toList()
+        pending.clear()
+        for (finish in active)
+            finish(LspResult.Failure(error))
+    }
+
+    public fun shutdown(): LspRequest<Unit> {
+        if (!isReady) throw IllegalStateException(Some("Client is not ready"))
+        phase = Phase.Stopping
+        for (file in files.values.toList())
+            file.close()
+        for (id in pending.keys.toList())
+            cancel(id)
+        if (!isClosed) process?.shuttingDown()
+        val stop = send("shutdown", JsonValue.nullValue()) { _ -> Unit }
+        stop
+            .onComplete { reply ->
+                when (reply) {
+                    case Success(_) -> {
+                        notify("exit", JsonValue.nullValue())
+                        phase = Phase.Closed
+                        process?.end(false)
+                    }
+
+                    case Failure(val error) -> terminate(error)
+                }
+            }
+        return stop
+    }
+
+    /** The transport closed unexpectedly. Complete all in-flight requests and detach the documents. */
+    public fun disconnected(reason: String) {
+        terminate(LspError(-32097L, reason))
+    }
+
+    private fun terminate(reason: LspError) {
+        if (isClosed) return
+        phase = Phase.Closed
+        failure = Some(reason)
+        process?.end(true)
+        for (file in files.values.toList())
+            file.close()
+        cancelAll(reason)
+    }
+
+    /** Abort a session without waiting for a server response. Use shutdown for graceful exit. */
+    public override fun close() {
+        if (!isClosed) disconnected("Client closed")
+    }
+
+    /** Only call off the UI thread, after shutdown or close. */
+    public fun join() {
+        if (!isClosed) throw IllegalStateException(Some("Close the client before joining"))
+        process?.join()
+    }
+}

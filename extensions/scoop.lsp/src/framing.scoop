@@ -1,0 +1,90 @@
+package scoop.lsp
+
+import scoop.bytes.ByteArrayBuilder
+import scoop.json.*
+import scoop.text.*
+
+/** Encode a complete JSON-RPC message for an LSP byte stream. */
+public fun encodeLspFrame(message: JsonValue): String {
+    val body = Json.stringify(message)
+    return f"Content-Length: ${body.byteLength}\r\n\r\n${body}"
+}
+
+/** One reader per stream. Headers and UTF-8 sequences may span arbitrary reads. */
+public class LspFrameReader {
+    private val buffer = ByteArrayBuilder()
+    private var length = -1L
+    private var body = false
+    private var cr = false
+    private var inHeaders = false
+
+    public fun feed(bytes: List<Byte>, emit: (JsonValue) -> Unit) {
+        for (byte in bytes) {
+            if (body) {
+                buffer.append(byte)
+                if (buffer.size == length) {
+                    val text = takeText()
+                    body = false
+                    length = -1L
+                    val message = try {
+                        Json.parse(text)
+                    } catch (error: DecodingException) {
+                        throw LspProtocolException(error.message ?: "Invalid JSON")
+                    }
+                    if (message.kind != JsonValueKind.Object)
+                        throw LspProtocolException("Expected a JSON-RPC object")
+                    emit(message)
+                }
+            } else if (cr) {
+                if (byte.toInt() != 10) throw LspProtocolException("Missing LF after CR")
+                cr = false
+                header(takeText())
+            } else if (byte.toInt() == 13) {
+                cr = true
+            } else {
+                val n = byte.toInt()
+                if ((n < 32 && n != 9) || n > 126) throw LspProtocolException("Invalid header byte")
+                buffer.append(byte)
+            }
+        }
+    }
+
+    private fun takeText(): String {
+        val text = String.fromUtf8OrNone(buffer.toByteArray()) ?:
+            throw LspProtocolException("Invalid UTF-8")
+        buffer.clear()
+        return text
+    }
+
+    private fun header(line: String) {
+        inHeaders = line != ""
+        if (line == "") {
+            if (length <= 0L) throw LspProtocolException("Missing Content-Length")
+            body = true
+            return
+        }
+        val colon = line.indexOf(':')
+        if (colon <= 0L) throw LspProtocolException("Invalid LSP header")
+        val key = line.substring(0L, colon).lowercaseAscii()
+        val value = line.substring(colon + 1L).trim()
+        if (key == "content-length") {
+            if (length >= 0L) throw LspProtocolException("Duplicate Content-Length")
+            for (ch in value)
+                if (ch < '0' || ch > '9') throw LspProtocolException("Invalid Content-Length")
+            length = value.toLongOrNone() ?: throw LspProtocolException("Invalid Content-Length")
+            if (length <= 0L) throw LspProtocolException("Empty LSP message")
+        } else if (key == "content-type") {
+            for (part in value.lowercaseAscii().split(';')) {
+                if (part.substringBefore("=").trim() != "charset") continue
+                val encoding = part.substringAfter("=").trim()
+                if (encoding != "utf-8" && encoding != "utf8")
+                    throw LspProtocolException("Unsupported LSP charset")
+            }
+        }
+    }
+
+    public fun finish() {
+        if (cr || inHeaders || length >= 0L || buffer.size != 0L || body)
+            throw LspProtocolException("Truncated LSP frame")
+    }
+}

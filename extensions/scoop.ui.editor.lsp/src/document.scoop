@@ -1,0 +1,182 @@
+package scoop.ui.editor.lsp
+
+import scoop.collections.*
+import scoop.lsp.*
+import scoop.ui.editor.*
+import scoop.window.ApplicationProxy
+
+/** Post protocol events back to the same application that owns the editor. */
+public fun ApplicationProxy.lspDispatcher(): (() -> Unit) -> Boolean {
+    val proxy = this
+    return { task -> proxy.post { _ -> task() } }
+}
+
+private val nextSource = AtomicLong(0L)
+
+private class FileListener(val binding: LspDocument) : LspFileListener {
+    public override fun ready(file: LspFile, capabilities: LspCapabilities) {
+        binding.opened(file, capabilities)
+    }
+    public override fun diagnostics(values: Array<LspDiagnostic>) {
+        binding.publish(values)
+    }
+    public override fun closed() {
+        binding.detach()
+    }
+}
+
+/** One listener and one protocol version stream per URI, independent of the number of views. */
+public class LspDocument private constructor(
+    public val client: LspClient,
+    public val uri: String,
+    public val languageId: String,
+    public val document: CodeDocument
+) : Closeable {
+    private var file: LspFile? = None
+    private var closed = false
+    private var current = document.snapshot()
+    private val registration = document.onChange { change -> changed(change) }
+    private val markers = document.diagnostics(f"LSP ${nextSource.fetchAdd(1L) + 1L}")
+    private var published: Array<LspDiagnostic> = []
+    private var folding: LspRequest<Array<LspFold>>? = None
+    private var providesFolds = false
+    internal val views = ArrayList<LspEditor>()
+
+    public val isOpen: Boolean get() = !closed && file?.isOpen == Some(true)
+    public val isClosed: Boolean get() = closed
+    public val version: Long get() = file?.version ?: 0L
+    public val diagnostics: Array<LspDiagnostic> get() = published
+    internal val encoding: LspEncoding get() = client.capabilities!!.encoding
+
+    public companion object {
+        public fun open(
+            client: LspClient,
+            uri: String,
+            languageId: String,
+            document: CodeDocument
+        ): LspDocument {
+            when (client.bound(uri)) {
+                case Some(val listener) -> {
+                    val existing = (listener as? FileListener)?.binding ?:
+                        throw IllegalArgumentException(Some("URI already bound"))
+                    if (existing.document === document && existing.languageId == languageId)
+                        return existing
+                    throw IllegalArgumentException(
+                        Some("URI is bound to a different document or language")
+                    )
+                }
+
+                case None -> {
+                    val binding = LspDocument(client, uri, languageId, document)
+                    try {
+                        binding.file = Some(client.bind(uri, FileListener(binding)))
+                        return binding
+                    } catch (error: Throwable) {
+                        binding.detach()
+                        throw error
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun opened(active: LspFile, caps: LspCapabilities) {
+        file = Some(active)
+        active.opened(languageId, if (caps.openClose) current.text() else "")
+    }
+
+    private fun changed(change: CodeDocumentChange) {
+        val old = current
+        current = document.snapshot()
+        if (!isOpen) return
+        for (view in views.toArray())
+            view.edited()
+        folding?.cancel()
+        folding = None
+        if (published.size > 0L) publish([])
+        val updates: Array<LspChange> = when (client.capabilities!!.sync) {
+            case None -> []
+            case Full -> [LspChange(None, current.text())]
+            case Incremental -> changesFor(old, current, change, encoding)
+        }
+        if (isOpen) file!!.changed(updates)
+    }
+
+    internal fun publish(values: Array<LspDiagnostic>) {
+        if (!isOpen || current.version != document.version) return
+        val entries = ArrayList<CodeDiagnostic>()
+        for (value in values) {
+            val range = current.lspRange(value.range, encoding) ?: return
+            if (value.message == "") return
+            val level = when (value.severity) {
+                case 2L -> CodeDiagnosticSeverity.Warning
+                case 3L -> CodeDiagnosticSeverity.Info
+                case 4L -> CodeDiagnosticSeverity.Hint
+                else -> CodeDiagnosticSeverity.Error
+            }
+            entries.add(CodeDiagnostic(range, level, value.message))
+        }
+        if (markers.set(current.version, entries)) {
+            published = values
+            for (view in views.toArray())
+                view.diagnosticsChanged()
+        }
+    }
+
+    public fun saved() {
+        file?.saved { current.text() }
+    }
+
+    /** Opt into this binding as the document's single provider of computed folds. */
+    public fun refreshFolds(): Boolean {
+        if (!isOpen || !client.capabilities!!.folding) return false
+        folding?.cancel()
+        val snapshot = current
+        val request = client.foldingRanges(uri)
+        folding = Some(request)
+        request
+            .onComplete { outcome ->
+                if (folding?.id == Some(request.id)) {
+                    folding = None
+                    if (isOpen && snapshot.version == current.version) {
+                        when (outcome) {
+                            case Success(val items) -> installFolds(snapshot, items)
+                            case Failure(_) -> Unit
+                        }
+                    }
+                }
+            }
+        return true
+    }
+
+    private fun installFolds(snapshot: CodeSnapshot, items: Array<LspFold>) {
+        val ranges = ArrayList<CodeFoldRange>()
+        for (item in items) {
+            if (item.first < 0L || item.last <= item.first || item.last >= snapshot.lineCount)
+                continue
+            ranges.add(CodeFoldRange(item.first, item.last))
+        }
+        try {
+            if (document.setFoldingRanges(snapshot.version, ranges)) providesFolds = true
+        } catch (_: IllegalArgumentException) {
+            // A crossing set cannot replace the last coherent provider result.
+            return
+        }
+    }
+
+    internal fun detach() {
+        if (closed) return
+        closed = true
+        registration.close()
+        for (view in views.toArray())
+            view.close()
+        folding?.cancel()
+        if (providesFolds) document.setFoldingRanges(document.version, [])
+        markers.close()
+        published = []
+    }
+
+    public override fun close() {
+        if (!closed) file?.close()
+    }
+}

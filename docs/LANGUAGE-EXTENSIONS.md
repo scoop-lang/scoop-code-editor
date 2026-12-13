@@ -1,6 +1,6 @@
 # 编辑器语言扩展设计
 
-2026-12-13 · TextMate 首版已实现，见第 2 节和[双视图示例](../extensions/scoop.ui.editor.textmate/examples/split)。LSP 和后续候选库仍为设计提案。编辑器现有行为以[编辑器规范](SPEC.md)为准。
+2026-12-14 · TextMate 和 LSP 首版已实现。可分别运行[本地着色示例](../extensions/scoop.ui.editor.textmate/examples/split)与[语言服务组合示例](../extensions/scoop.ui.editor.lsp/examples/language)。第 5 节仍为候选方向。编辑器现有行为以[编辑器规范](SPEC.md)为准。
 
 ## 1. 选择与边界
 
@@ -10,8 +10,8 @@
 | --- | --- | --- | --- |
 | [`scoop.textmate`](../extensions/scoop.textmate/src/grammar.scoop) | `TextMateGrammar`、`GrammarState`、`GrammarLine`、`ScopeToken` | `scoop.json`、首版的 `scoop.regex` 兼容子集 | 窗口、主题颜色、文件发现 |
 | [`scoop.ui.editor.textmate`](../extensions/scoop.ui.editor.textmate/src/tokenizer.scoop) | `TextMateTokenizer` 实现 `CodeTokenizer`，`CodeLanguage.withTextMate` 安装着色器 | `scoop.textmate`、`scoop.ui.editor` | 再维护一份文档或逐行缓存 |
-| `scoop.lsp` | `LspClient`、协商能力、类型化请求与通知 | `scoop.json`、`scoop.platform` 的进程和管道 | 编辑器对象、面板、文件写入 |
-| `scoop.ui.editor.lsp` | `LspDocument`、`LspEditor` | `scoop.lsp`、`scoop.ui.editor` | 启动策略、项目发现、跨文件写盘 |
+| [`scoop.lsp`](../extensions/scoop.lsp/src/client.scoop) | `LspClient`、`LspRequest<T>`、`LspFile`、协议数据类型 | `scoop.json`、`scoop.platform` 的进程、线程和管道 | 编辑器对象、面板、文件写入 |
+| [`scoop.ui.editor.lsp`](../extensions/scoop.ui.editor.lsp/src) | `LspDocument`、`LspEditor` | `scoop.lsp`、`scoop.ui.editor`、窗口投递和界面组件 | 启动策略、项目发现、跨文件写盘 |
 
 初期放在本仓库的 `extensions/<Cone 名>/`，各自有 `Cone.toml`、`src/` 和 `tests/`。组合示例单向依赖两个适配库。编辑器核心不反向引用扩展。协议收发和作用域处理先留在各自的库内。四个库之间没有公共的插件注册器。
 
@@ -100,17 +100,34 @@ flowchart LR
 
 以 [LSP 3.17](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/) 的 stdio 和 [JSON-RPC 2.0](https://www.jsonrpc.org/specification) 为首版互操作基线。`scoop.lsp` 是新的客户端库，`scoop-lsp` 是已有的语言服务器进程。编辑器不链接编译器 Rust crate。
 
-| 对象 | 所有者和生存期 | 接口草案 |
+| 对象 | 所有者和生存期 | 接口 |
 | --- | --- | --- |
-| `LspClient` | 宿主工作区持有。按工作区、服务器命令和配置复用，允许多个文件共用一个进程 | `start(command, rootUri, capabilities)`、`initialize`、`shutdown`、`close` |
-| `LspRequest<T>` | 一次请求，保存请求 ID、完成结果和取消入口。服务器返回错误、进程退出时也要完成等待方 | `hover`、`definition`、`completion` 等返回请求句柄。`cancel()` 发送 `$/cancelRequest` |
-| `LspDocument` | 同一客户端中，一份 URI 对应一份 `CodeDocument`。宿主持有，最后一个视图关闭不等于文件关闭 | `open(client, uri, languageId, document)`、`saved()`、`close()` |
-| `LspEditor` | 每个 `CodeEditorState` 各一个。拥有动作、当前请求和弹层 | `attach(binding, state, openLocation)`、`showHover()`、`goToDefinition()`、`close()` |
+| [`LspClient`](../extensions/scoop.lsp/src/client.scoop) | 宿主工作区持有。按工作区、服务器命令和配置复用，允许多个文件共用一个进程 | `start(command, post, rootUri, preferred, onLog)` 自动启动并握手。自定义传输用 `LspClient(write)` 和 `initialize`。正常关闭用 `shutdown`，中止用 `close` |
+| [`LspRequest<T>`](../extensions/scoop.lsp/src/request.scoop) | 一次请求，保存请求 ID、完成结果和取消入口。服务器返回错误、进程退出时也会完成 | `hover`、`definition`、`completion` 等返回请求句柄。`onComplete` 接收成功值或 `LspError`。`cancel()` 发送 `$/cancelRequest` 并在本地结束请求 |
+| [`LspDocument`](../extensions/scoop.ui.editor.lsp/src/document.scoop) | 同一客户端中，一份 URI 对应一份 `CodeDocument`。宿主持有，最后一个视图关闭后文档仍可使用 | `open(client, uri, languageId, document)`、`saved()`、`refreshFolds()`、`close()` |
+| [`LspEditor`](../extensions/scoop.ui.editor.lsp/src/editor.scoop) | 每个 `CodeEditorState` 各一个。拥有动作、当前请求和弹层，随视图或文档绑定关闭 | `attach(binding, state, openLocation)`、`showHover()`、`goToDefinition()`、`complete()`、`acceptCompletion()`、`dismiss()`、`close()` |
 
 - 宿主以可执行文件路径和参数数组提供命令，例如 `scoop-lsp --stdio`。使用 `scoop.platform` 的 `Command.spawn` 和三个独立管道。专用读取端按 ASCII 头、空行、`Content-Length` 指定的 UTF-8 **字节数**组帧，覆盖半包和连续消息。写入端串行提交完整帧。持续读取 stderr 供宿主记录，避免日志堵塞。协议库不依赖 UI 事件循环。
 - `initialize` 返回后按协商能力发送 `initialized` 并打开文档。只声明已实现的客户端能力。普通请求依 ID 匹配响应，允许乱序完成。请求和通知分开处理，未知请求返回方法不存在，未知通知忽略。取消与应答可能交叉，接收端仍要丢弃已过时的结果。
 - 从读写线程回到窗口所属线程时，由适配库使用 `ApplicationProxy.post` 或宿主已有的投递入口。跨线程只传递不可变的协议数据。管道 I/O、等待进程和等待服务器应答均不阻塞窗口线程。
 - 文件关闭时先解除订阅、取消视图请求、撤销本来源装饰，再按能力发 `didClose`。会话正常退出走 `shutdown` 应答后发 `exit` 并回收进程。异常断开使旧请求失效，编辑仍可继续。若宿主重启，重新握手，按最新快照发送 `didOpen`，不重放断开期间的编辑历史。
+
+在窗口线程上创建客户端和绑定。下面的 `proxy` 为 `ApplicationProxy`，`rootUri` 和 `uri` 由宿主提供，`left` 和 `right` 共享 `document`。完整的启动和退出流程见[组合示例](../extensions/scoop.ui.editor.lsp/examples/language/src/session.scoop)。
+
+```scoop
+val client = LspClient.start(
+    LspCommand("scoop-lsp", ["--stdio"]),
+    proxy.lspDispatcher(),
+    rootUri = Some(rootUri)
+)
+val binding = LspDocument.open(client, uri, "scoop", document)
+val first = LspEditor.attach(binding, left)
+val second = LspEditor.attach(binding, right)
+```
+
+`post` 按顺序把任务排入宿主线程，返回值表示是否接收。窗口适配器使用 `ApplicationProxy.lspDispatcher()`。自定义传输在读取完整消息时调用 `client.delivery(message)`，再把返回的函数投递到所属线程。这样客户端能区分接收时刻与界面应用时刻。`LspFrameReader` 和 `encodeLspFrame` 可单独用于字节流。
+
+`shutdown()` 返回异步请求，宿主应继续处理回调。stdio 子进程超过 5 秒未应答关闭请求时，后台线程会终止进程。收到正常应答后发送 `exit`，给子进程 2 秒退出。`join()` 等待后台线程并回收线程资源，只能在会话关闭且窗口事件循环不再需要处理回调后调用。纯协议宿主可以用 `bind(uri, listener)` 取得 [`LspFile`](../extensions/scoop.lsp/src/files.scoop)，自行提供文档内容并接收诊断。
 
 ### 3.2 文档、版本与位置
 
@@ -147,8 +164,8 @@ flowchart LR
 | 诊断 | 每份绑定建立唯一的 [`document.diagnostics(owner)`](../src/extensions/diagnostics.scoop)。`publishDiagnostics` 按 URI 和版本整批替换，空数组只清空该来源。映射严重性、范围和消息，在窗口线程调用 `set(expectedVersion, values)`。保留原始诊断供后续操作使用 |
 | 悬停 | 首版由动作显式触发，取当前光标，使用 `addContentWidget` 显示纯文本。仅接受同一视图、同一目标、同一版本的返回。已有诊断提示优先，首版不增加第二个鼠标悬停计时器 |
 | 定义跳转 | 同文档使用 `setSelections` 和 `revealRange`。其他 URI 交给宿主打开，按目标文件的快照转换位置。多个结果交给宿主选择，不自动打开全部 |
-| 补全 | 第二阶段只声明纯文本和单光标能力。输入法组合期间不接受建议。提交时主编辑和附加导入编辑合并成一笔事务。片段、占位符跳转和服务器命令待有对应实现再声明 |
-| 折叠、行内提示和 CodeLens | 第二阶段按能力取数。折叠使用 [`setFoldingRanges`](../src/extensions/fold_ranges.scoop) 的单一提供方，由宿主选定，保留视图手动折叠。提示、Lens 分别交给独立的版本化集合。异步解析先完成请求再更新集合，绘制和同步回调中不等待服务器 |
+| 补全 | `lsp.complete` 请求纯文本、单光标建议。输入法组合期间不接受建议。无 `textEdit` 时替换选区或光标之前的词前缀。主编辑和附加导入编辑合并成一笔事务。忽略片段、带命令的建议和双范围替换 |
+| 折叠、行内提示和 CodeLens | `binding.refreshFolds()` 选择 LSP 作为文档[折叠范围](../src/extensions/fold_ranges.scoop)的单一提供方，保留手动折叠。视图调用 [`refreshHints(range)` 与 `refreshLenses(run)`](../extensions/scoop.ui.editor.lsp/src/annotations.scoop) 按需获取。支持 `codeLens/resolve` 时等待同一版本的解析结果再更新。点击后仅调用宿主传入的处理函数 |
 
 [诊断消息的版本可省略](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_publishDiagnostics)。带版本时只接收与当前绑定匹配的结果。没有版本时，仅在当前文档打开、变更已排入发送队列且收到通知至应用期间本地版本未改变时展示，下一次编辑清除这批结果。此时无法证明服务器分析的是当前文本，不能据此直接应用修复。关闭后丢弃该 URI 后续通知，不能清掉同一文档其他来源的诊断。
 
@@ -167,9 +184,16 @@ flowchart LR
 
 在 macOS arm64 上用 [`vscode-textmate` 9.4.1](https://www.npmjs.com/package/vscode-textmate/v/9.4.1) 和 [`vscode-oniguruma` 2.0.1](https://www.npmjs.com/package/vscode-oniguruma/v/2.0.1) 逐行生成参考结果。每行沿用上行的状态，裁去虚拟换行，按前缀的 UTF-8 字节数换算 UTF-16 偏移，合并相邻同栈区间，比较起止字节和整条作用域栈。Diff、第 2.1 节示例、嵌套注释与捕获、双视图示例共 51 行，107 个区间全部一致。仓库保留了[代表性对照用例](../extensions/scoop.textmate/tests/reference.scoop)和[增量与全量扫描对照](../extensions/scoop.ui.editor.textmate/tests/incremental.scoop)。
 
-### LSP 设计验证
+### LSP 首版验证
 
-以下为 macOS arm64 上与现有语言服务器的协议实验，两个 LSP 库仍待实现。
+- [协议与进程](../extensions/scoop.lsp/tests)覆盖任意字节处拆包、粘包、UTF-8 消息长度、协商、乱序应答、取消、子进程退出以及启动失败。真实 `scoop-lsp --stdio` 对含中文和 CRLF 的文本发布语法错误，增量修正后发布空诊断。
+- [适配库](../extensions/scoop.ui.editor.lsp/tests)验证两个视图只打开一次、同一 URI 重开、重连、无版本诊断在投递期间发生编辑、相邻与分离的批量变更、CRLF 拆分、UTF-16 代理对、只读及过期拒绝、单次撤销和按需解析。
+- [组合示例集成测试](../extensions/scoop.ui.editor.lsp/examples/language/tests/live.scoop)在真实 Cone 中对 `greet` 请求悬停和定义，把 `message.charLength` 补全为 `message.byteLength`，从另一视图撤销。关闭客户端后检查本地诊断、着色和普通编辑。
+- 已注册的视图动作有 `lsp.hover`、`lsp.definition`、`lsp.complete` 和 `lsp.dismiss`。宿主可自行配置快捷键。跨文件或多个定义交给 `openLocation(locations, encoding)`，由宿主选择目标并在对应快照上调用 `lspRange`。
+
+### 早期协议实验
+
+以下是实现前在 macOS arm64 上与 Scoop 语言服务器交互的结果。
 
 - **能力协商。** 用 Scoop 0.1.0-alpha.3（`8efe3a6de`）启动 `scoop-lsp --stdio`。分别传入 `["utf-8","utf-16"]`、`["utf-16"]` 和省略编码列表，返回 `utf-8`、`utf-16`、`utf-16`。三次均返回增量同步、打开／关闭、保存时不附正文、悬停和以 `.` 触发的补全，并能正常关闭。其余能力按[服务器实际声明](https://github.com/scoop-lang/scoop/blob/8efe3a6de68016df351e22d29d31375db304005c/compiler/lsp/src/initialize.rs)协商。
 - **同一行两处增量编辑。** 打开含 CRLF 的文件，第二行为 `public fun sample(): String { val a = "🙂"; return a }`。在同一条 `didChange` 中先将引用改为 `aa`，再将声明改为 `aa`。引用原列号在 UTF-8 下为 53、UTF-16 下为 51。两组 `textDocument/definition` 均跳回第 1 行的 `[34,36)`，验证了倒序和编码换算。

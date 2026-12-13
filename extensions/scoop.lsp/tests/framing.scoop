@@ -1,0 +1,69 @@
+package scoop.lsp
+
+import scoop.collections.*
+import scoop.json.*
+import scoop.test.*
+
+@Test
+private class FramingTests {
+    @Test
+    fun acceptsEveryByteSplitInsideHeadersAndUtf8AndMultipleFrames() {
+        val json = obj(("text", str("中🙂\nline")))
+        val body = Json.stringify(json)
+        val frame = encodeLspFrame(json)
+        assertEquals(f"Content-Length: ${body.byteLength}\r\n\r\n${body}", frame)
+        val bytes = frame.toByteArray()
+        for (cut in 0L..bytes.size) {
+            val reader = LspFrameReader()
+            val results = ArrayList<String>()
+            val collect: (JsonValue) -> Unit = { value ->
+                results.add(value.field("text").asString());
+                Unit
+            }
+            reader.feed(Array<Byte>(cut) { i -> bytes[i] }, collect)
+            reader.feed(Array<Byte>(bytes.size - cut) { i -> bytes[cut + i] }, collect)
+            reader.finish()
+            assertEquals("中🙂\nline", results.joinToString())
+        }
+        val reader = LspFrameReader()
+        val frames = ArrayList<JsonValue>()
+        reader
+            .feed(
+                (
+                    "content-length: 2\r\nContent-Type: application/vscode-jsonrpc; charset=UTF-8\r\n\r\n{}" +
+                        frame +
+                        frame
+                )
+                    .toByteArray()
+            ) { item ->
+                frames.add(item);
+                Unit
+            }
+        reader.finish()
+        assertEquals(3L, frames.size)
+    }
+
+    @Test
+    fun invalidOrTruncatedFramesCannotBecomeAResponse() {
+        for (
+            bad in [
+                "Content-Length: 1\r\nContent-Length: 1\r\n\r\n0",
+                "Content-Length: 3\r\n\r\n{}",
+                "Content-Length: -2\r\n\r\n{}",
+                "Content-Length: 2\n\n{}",
+                "Header: x\r\n\r\n{}",
+                "Content-Type: text/plain\r\n",
+                "Content-Type: text/plain; charset=ascii\r\nContent-Length: 2\r\n\r\n{}",
+                "Content-Length: 2\r\n\r\n[]",
+                "Content-Length: 1\r\n\r\n{",
+                "Content-Length: 1\r\n\r\n中"
+            ]
+        ) {
+            assertFailsWith<LspProtocolException> {
+                val reader = LspFrameReader()
+                reader.feed(bad.toByteArray()) { _ -> fail() }
+                reader.finish()
+            }
+        }
+    }
+}

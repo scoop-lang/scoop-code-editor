@@ -1,0 +1,72 @@
+package scoop.ui.editor.lsp
+
+import scoop.lsp.*
+import scoop.test.*
+import scoop.ui.editor.*
+import scoop.window.Utf8Range
+
+private fun diagnostic(end: Long): String =
+    """[{"severity":2,"message":"wrong","source":"demo","range":""" + wireRange(1L, end) + "}]"
+
+@Test
+private class DiagnosticsTests {
+    @Test
+    fun publishesOnlyCurrentBatchesWithoutClearingOtherOwners() {
+        Peer()
+            .use { peer ->
+                peer.start()
+                val doc = CodeDocument("a🙂z")
+                val local = doc.diagnostics("local")
+                local
+                    .set(
+                        doc.version,
+                        [CodeDiagnostic(Utf8Range(1L, 5L), CodeDiagnosticSeverity.Error, "local")]
+                    )
+                val file = peer.bind(doc)
+                peer.diagnostics(Some(99L), diagnostic(3L))()
+                assertEquals(1L, doc.diagnosticsAt(1L).size)
+                peer.diagnostics(Some(file.version), diagnostic(3L))()
+                val values = doc.diagnosticsAt(1L)
+                assertEquals(2L, values.size)
+                assertEquals(CodeDiagnosticSeverity.Warning, values[1L].detail.severity)
+                assertEquals(Utf8Range(1L, 5L), values[1L].range)
+                assertEquals("demo", file.diagnostics[0L].raw.getField("source").asString())
+                peer.diagnostics(Some(file.version), diagnostic(2L))()
+                assertEquals(2L, doc.diagnosticsAt(1L).size)
+                peer.diagnostics(Some(file.version), "[]")()
+                assertEquals(1L, doc.diagnosticsAt(1L).size)
+                peer.diagnostics(None, diagnostic(3L))()
+                assertEquals(2L, doc.diagnosticsAt(1L).size)
+                file.close()
+                assertEquals(1L, doc.diagnosticsAt(1L).size)
+                assertEquals("local", doc.diagnosticsAt(1L)[0L].detail.owner)
+                local.close()
+            }
+    }
+
+    @Test
+    fun queuedUnversionedDiagnosticsCannotCrossEditsOrUriReopen() {
+        Peer()
+            .use { peer ->
+                peer.start()
+                val doc = CodeDocument("a🙂z")
+                val file = peer.bind(doc)
+                peer.diagnostics(None, diagnostic(3L))()
+                assertEquals(1L, file.diagnostics.size)
+                val waiting = peer.diagnostics(None, diagnostic(3L))
+                doc.applyEdits(doc.version, [CodeEdit(Utf8Range(5L, 6L), "x")])
+                assertEquals(0L, file.diagnostics.size)
+                waiting()
+                assertEquals(0L, file.diagnostics.size)
+                val beforeClose = peer.diagnostics(None, diagnostic(3L))
+                val version = file.version
+                file.close()
+                val fresh = peer.bind(doc)
+                beforeClose()
+                peer.diagnostics(Some(version), diagnostic(3L))()
+                assertEquals(0L, fresh.diagnostics.size)
+                peer.diagnostics(Some(fresh.version), diagnostic(3L))()
+                assertEquals(1L, fresh.diagnostics.size)
+            }
+    }
+}

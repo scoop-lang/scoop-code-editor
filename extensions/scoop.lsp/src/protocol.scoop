@@ -1,0 +1,106 @@
+package scoop.lsp
+
+import scoop.json.*
+
+internal fun obj(vararg fields: (String, JsonValue)): JsonValue = JsonValue.fromObject(fields)
+
+internal fun str(value: String): JsonValue = JsonValue.fromString(value)
+
+internal fun num(value: Long): JsonValue = JsonValue.fromLong(value)
+
+internal fun flag(value: Boolean): JsonValue = JsonValue.fromBoolean(value)
+
+internal fun JsonValue.field(key: String): JsonValue = this[key] ?:
+    throw LspProtocolException("Missing " + key)
+
+internal fun JsonValue.optional(key: String): JsonValue? {
+    val value = this[key] ?: return None
+    return if (value.kind == JsonValueKind.Null) None else Some(value)
+}
+
+internal fun JsonValue.enabled(key: String): Boolean {
+    val value = optional(key) ?: return false
+    return value.kind ==
+        JsonValueKind.Object ||
+        (value.kind == JsonValueKind.Boolean && value.asBoolean())
+}
+
+internal fun LspPosition.json(): JsonValue = obj(("line", num(line)), ("character", num(character)))
+
+internal fun LspRange.json(): JsonValue = obj(("start", start.json()), ("end", end.json()))
+
+internal fun identifier(uri: String): JsonValue = obj(("uri", str(uri)))
+
+internal fun JsonValue.position(): LspPosition = LspPosition(
+    field("line").asLong(),
+    field("character").asLong()
+)
+
+internal fun JsonValue.range(): LspRange = LspRange(
+    field("start").position(),
+    field("end").position()
+)
+
+internal fun initializeParams(rootUri: String?, preferred: LspEncoding): JsonValue {
+    val encodings = if (preferred == LspEncoding.Utf8)
+        [str("utf-8"), str("utf-16")]
+    else
+        [str("utf-16")]
+    val formats = JsonValue.fromArray([str("plaintext")])
+    val item = obj(("snippetSupport", flag(false)), ("documentationFormat", formats))
+    val document = obj(
+        ("synchronization", obj(("didSave", flag(true)))),
+        ("publishDiagnostics", obj(("versionSupport", flag(true)))),
+        ("hover", obj(("contentFormat", formats))),
+        ("definition", obj(("linkSupport", flag(true)))),
+        ("completion", obj(("completionItem", item))),
+        ("foldingRange", obj(("lineFoldingOnly", flag(true))))
+    )
+    val general = obj(("positionEncodings", JsonValue.fromArray(encodings)))
+    val root = when (rootUri) {
+        case Some(val uri) -> str(uri);
+        case None -> JsonValue.nullValue()
+    }
+    return obj(
+        ("processId", JsonValue.nullValue()), ("rootUri", root),
+        ("capabilities", obj(("general", general), ("textDocument", document)))
+    )
+}
+
+internal fun capabilities(result: JsonValue, preferred: LspEncoding): LspCapabilities {
+    val caps = result.field("capabilities")
+    val name = caps.optional("positionEncoding")?.asString() ?: "utf-16"
+    val encoding = if (name == "utf-8" && preferred == LspEncoding.Utf8)
+        LspEncoding.Utf8
+    else if (name == "utf-16")
+        LspEncoding.Utf16
+    else
+        throw LspProtocolException("Unsupported position encoding: " + name)
+    val sync = caps.optional("textDocumentSync") ?: num(0L)
+    val legacy = sync.kind == JsonValueKind.Number
+    val change = if (legacy) sync.asLong() else sync.optional("change")?.asLong() ?: 0L
+    val mode = when (change) {
+        case 0L -> LspSync.None
+        case 1L -> LspSync.Full
+        case 2L -> LspSync.Incremental
+        else -> throw LspProtocolException("Unsupported textDocumentSync")
+    }
+    val openClose = if (legacy) change != 0L else sync.enabled("openClose")
+    val save = if (legacy) None else sync.optional("save")
+    val include = save?.kind == Some(JsonValueKind.Object) && save!!.enabled("includeText")
+    val lens = caps.optional("codeLensProvider")
+    return LspCapabilities(
+        encoding = encoding,
+        sync = mode,
+        openClose = openClose,
+        save = !legacy && sync.enabled("save"),
+        includeText = include,
+        hover = caps.enabled("hoverProvider"),
+        definition = caps.enabled("definitionProvider"),
+        completion = caps.enabled("completionProvider"),
+        folding = caps.enabled("foldingRangeProvider"),
+        inlayHints = caps.enabled("inlayHintProvider"),
+        codeLens = caps.enabled("codeLensProvider"),
+        resolveLens = lens?.kind == Some(JsonValueKind.Object) && lens!!.enabled("resolveProvider")
+    )
+}

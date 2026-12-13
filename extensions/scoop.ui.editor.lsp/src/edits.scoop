@@ -1,0 +1,79 @@
+package scoop.ui.editor.lsp
+
+import scoop.collections.*
+import scoop.comparisons.comparatorOf
+import scoop.lsp.*
+import scoop.ui.editor.*
+import scoop.window.Utf8Range
+
+internal fun CodeSnapshot.text(): String = read(Utf8Range(0L, byteLength))
+
+internal fun CodeSnapshot.fullRange(encoding: LspEncoding): LspRange = LspRange(
+    LspPosition(0L, 0L),
+    lspPosition(byteLength, encoding)!!
+)
+
+private fun replaceAll(old: CodeSnapshot, current: CodeSnapshot, encoding: LspEncoding): Array<
+    LspChange
+> = [LspChange(Some(old.fullRange(encoding)), current.text())]
+
+// The editor reports a set of ranges in one snapshot. LSP applies changes sequentially.
+internal fun changesFor(
+    old: CodeSnapshot,
+    current: CodeSnapshot,
+    change: CodeDocumentChange,
+    encoding: LspEncoding
+): Array<LspChange> {
+    val edits = change.changes
+    if (old.version != change.oldVersion || change.version != current.version || edits.size == 0L)
+        return replaceAll(old, current, encoding)
+    val updates = ArrayList<LspChange>()
+    var i = edits.size
+    while (i > 0L) {
+        i -= 1L
+        val last = edits[i]
+        while (i > 0L && edits[i - 1L].oldRange.end == edits[i].oldRange.start)
+            i -= 1L
+        val first = edits[i]
+        val a = old.lspPosition(first.oldRange.start, encoding) ?:
+            return replaceAll(old, current, encoding)
+        val b = old.lspPosition(last.oldRange.end, encoding) ?:
+            return replaceAll(old, current, encoding)
+        val text = if (first === last)
+            first.text
+        else
+            current.read(Utf8Range(first.newRange.start, last.newRange.end))
+        updates.add(LspChange(Some(LspRange(a, b)), text))
+    }
+    return updates.toArray()
+}
+
+/** Convert an entire single-document response against its original snapshot before committing it once. */
+public fun CodeEditorState.applyLspEdits(
+    snapshot: CodeSnapshot,
+    encoding: LspEncoding,
+    edits: List<LspTextEdit>
+): CodeEditResult {
+    if (document.version != snapshot.version) return CodeEditResult.Stale
+    if (readOnly) return CodeEditResult.ReadOnly
+    val converted = ArrayList<CodeEdit>()
+    for (edit in edits) {
+        val range = snapshot.lspRange(edit.range, encoding) ?: return CodeEditResult.Invalid
+        converted.add(CodeEdit(range, edit.text))
+    }
+    // The stable sort preserves the server's ordering of insertions at one position.
+    converted.sortWith(comparatorOf<CodeEdit> { a, b -> a.range.start.compareTo(b.range.start) })
+    val result = ArrayList<CodeEdit>()
+    for (item in converted) {
+        if (result.size > 0L) {
+            val previous = result[result.size - 1L]
+            if (previous.range.end > item.range.start) return CodeEditResult.Invalid
+            if (previous.range.start == item.range.start) {
+                result[result.size - 1L] = CodeEdit(item.range, previous.text + item.text)
+                continue
+            }
+        }
+        result.add(item)
+    }
+    return executeEdits(snapshot.version, result)
+}
