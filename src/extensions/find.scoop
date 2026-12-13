@@ -8,8 +8,6 @@ import scoop.window.*
 public class CodeFind internal constructor(public val editor: CodeEditorState) {
     private var ranges: Array<Utf8Range>? = None
     private val highlights = editor.decorations()
-    private val current = editor.decorations()
-    private var marked = false
     private val lifetime = ArrayList<Closeable>()
     private var panel: Closeable? = None
     private var region: Array<Utf8Range>? = None
@@ -145,15 +143,16 @@ public class CodeFind internal constructor(public val editor: CodeEditorState) {
     }
 
     private fun markCurrent() {
-        val index = cached.indexOfMatch(editor.selections.primary.range)
-        if (index < 0L) {
-            if (marked) current.clear()
-            marked = false
-            return
-        }
-        val style = CodeDecorationStyle(background = Some(editor.options.theme.currentFindMatch))
-        current.set([CodeDecoration(cached[index].range, style)])
-        marked = true
+        val selection = editor.selections.primary.range
+        highlights.emphasis = if (cached.indexOfMatch(selection) < 0L)
+            None
+        else
+            Some(
+                CodeDecoration(
+                    selection,
+                    CodeDecorationStyle(background = Some(editor.options.theme.currentFindMatch))
+                )
+            )
     }
 
     public fun next(addSelection: Boolean = false): Boolean = editor
@@ -210,8 +209,6 @@ public class CodeFind internal constructor(public val editor: CodeEditorState) {
         panel = None
         suspended = true
         highlights.clear()
-        current.clear()
-        marked = false
         when (editor.mounted) {
             case Some(val view) -> {
                 editor.focusAfterLayout = true;
@@ -230,7 +227,6 @@ public class CodeFind internal constructor(public val editor: CodeEditorState) {
             handle.close()
         lifetime.clear()
         highlights.close()
-        current.close()
         ranges = None
         cached = []
         editor.activeFind = None

@@ -79,6 +79,8 @@ public class CodeDecorations internal constructor(private val store: DecorationS
     internal var hasInlays = false
     private var closed = false
     private var update = DecorationUpdate.Paint
+    // A moving search selection changes one paint style, not the range index.
+    internal var emphasis: CodeDecoration? = None
 
     public fun set(decorations: List<CodeDecoration>) {
         if (closed) throw IllegalStateException(Some("decoration collection is closed"))
@@ -92,6 +94,7 @@ public class CodeDecorations internal constructor(private val store: DecorationS
                 hasInlays = true;
                 break
             }
+        emphasis = None
         val old = update
         update = decorationUpdate(decorations)
         index(decorations.toArray())
@@ -155,8 +158,11 @@ public class CodeDecorations internal constructor(private val store: DecorationS
         }
         intersecting
             .sortWith(comparatorOf<IndexedDecoration> { a, b -> a.order.compareTo(b.order) })
-        for (entry in intersecting)
-            output.add(entry.value)
+        val active = emphasis
+        for (entry in intersecting) {
+            val value = entry.value
+            output.add(if (active?.range == Some(value.range)) active!! else value)
+        }
     }
 
     public fun clear() {
@@ -165,6 +171,7 @@ public class CodeDecorations internal constructor(private val store: DecorationS
     public override fun close() {
         if (closed) return
         closed = true
+        emphasis = None
         values = []
         sorted = []
         store.remove(this, update)
