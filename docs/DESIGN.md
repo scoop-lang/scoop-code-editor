@@ -122,6 +122,8 @@ Monaco 0.58.0 的浏览器 `EditContext` 路径采用上述整行范围，并把
 
 ## 6. 扩展点与第一个使用者
 
+拟议的 [TextMate 语法和 LSP 客户端设计](LANGUAGE-EXTENSIONS.md)说明如何用现有接口接入两个独立的语言扩展，以及各自的兼容范围、文档同步和验收计划。
+
 扩展使用普通 Scoop 对象。`document.onChange` 订阅正文变化，`state.onSelectionChange` 与 `state.onViewportChange` 分别订阅选区及可见位置变化。登记返回 `Closeable`，由建立登记的组件作用域持有。文档与视图在 owner 线程修改，扩展可以在回调中读取已发布状态，下一次同文档编辑在本次通知结束后发起。单个监听器抛出的异常在其余正文和选区通知结束后再传回调用方。异步结果应用前核对文档对象和版本。
 
 | 扩展入口 | 所有权与行为 | 首个用途 |

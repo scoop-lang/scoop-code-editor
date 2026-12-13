@@ -47,14 +47,17 @@ private class DiagnosticWindow(
                 [CodeDiagnostic(Utf8Range(5L, 8L), CodeDiagnosticSeverity.Hint, "Choose a name")]
             )
     }
-    private fun move(pos: TextPosition) {
+    private fun move(pos: TextPosition, withOutsideMotion: Boolean = false) {
         val r = editor.caretRect(pos)!!
         @Unsafe {
             val lease = window!!.acquireNativeWindow()
             try {
                 when (lease.handle) {
-                    case AppKit(_, val view) ->
+                    case AppKit(_, val view) -> {
                         mouse(view, 3, r.x + 0.5, r.y + r.height / 2.0, 0, 0)
+                        // Replay unrelated motion outside the content area through NSWindow.
+                        if (withOutsideMotion) mouse(view, 4, -1.0, -1.0, 0, 0)
+                    }
                 }
             } finally {
                 lease.close()
@@ -72,6 +75,8 @@ private class DiagnosticWindow(
                         }
                     )
                 window = Some(w)
+                // Keep physical pointer tracking out of this scripted window.
+                assertEquals(RequestStatus.Applied, w.setIgnoreMouse(true))
                 host.attach(w, { scope -> DiagnosticWindowRoot(editor, scope) })
                 w.requestFocus()
                 app.setControlFlow(ControlFlow.WaitUntil(end))
@@ -89,6 +94,9 @@ private class DiagnosticWindow(
                     None
                 )
                     return
+                // Let the pointer event and the hover deadline wake the loop.
+                if (stage == 1 && editor.visibleDiagnostics().size == 0L) return
+                if (stage == 2 && editor.visibleDiagnostics().size != 0L) return
                 queued = true
                 app
                     .proxy()
@@ -96,10 +104,9 @@ private class DiagnosticWindow(
                         queued = false
                         val frame = ink.currentFrame() ?: return@post
                         when (stage) {
-                            case 0 -> move(TextPosition(6L))
+                            case 0 -> move(TextPosition(6L), withOutsideMotion = true)
 
                             case 1 -> {
-                                if (editor.visibleDiagnostics().size == 0L) return@post
                                 assertEquals(2L, editor.visibleDiagnostics().size)
                                 assertEquals(
                                     "Unknown value",
@@ -112,7 +119,7 @@ private class DiagnosticWindow(
                             }
 
                             case 2 -> {
-                                if (editor.visibleDiagnostics().size != 0L) return@post
+                                assertEquals(0L, editor.visibleDiagnostics().size)
                                 assertEquals(0L, frame.placedWidgets.size)
                                 editor.options = CodeEditorOptions(theme = highContrastCodeTheme())
                                 editor.nextDiagnostic()
