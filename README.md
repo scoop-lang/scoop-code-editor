@@ -193,7 +193,7 @@ Linux 和 Windows 的原生协议用例需要一个独立客户端。先运行�
 
 ## CI 与发布
 
-[CI](.github/workflows/ci.yml) 在 PR 和 `main` 推送上使用 Scoop 0.1.0-alpha.3，按三个目标的锁定依赖检查主库、构建和测试两个示例。Linux x86-64 在无头 Weston 中运行窗口测试。macOS ARM64 和 Windows x64 运行无需 Metal 或 D3D12 的模型测试。桌面协议、AppKit 交互和性能测量使用上面的本地命令。
+[CI](.github/workflows/ci.yml) 在 PR 和 `main` 推送上使用 Scoop 0.1.0-alpha.3，按三个目标的锁定依赖检查主库、构建和测试两个示例。Linux x86-64 使用独立的 D-Bus、Xvfb 与 Openbox 会话运行窗口测试、GTK 组合输入和 AT-SPI 协议测试。macOS ARM64 和 Windows x64 运行无需 Metal 或 D3D12 的模型测试。Windows 桌面协议、AppKit 交互和性能测量使用上面的本地命令。
 
 [Release](.github/workflows/release.yml) 仅在推送 `scoop/scoop.ui.editor/v版本号` 标签时发布。先将改动合入 `main`，再为已验收的提交打标签。发布流程复用同一提交成功的 `main` CI，无匹配记录时重跑。手动运行时只生成可下载的 `registry-candidate`，不读取发布凭据。
 
