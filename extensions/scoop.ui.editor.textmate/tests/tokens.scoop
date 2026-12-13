@@ -1,0 +1,158 @@
+package scoop.ui.editor.textmate
+
+import scoop.collections.*
+import scoop.test.*
+import scoop.textmate.*
+import scoop.ui.editor.*
+
+internal val sample = """{
+    "scopeName":"source.sample",
+    "patterns":[
+        {"include":"#comment"},
+        {"match":"\\b(let|var)\\b","name":"keyword.declaration.sample"},
+        {"begin":"\"","end":"\"","name":"string.quoted","patterns":[
+          {"match":"\\\\.","name":"constant.character.escape"},
+          {"match":"\\)","name":"punctuation.other"}]}
+    ],
+    "repository":{"comment":{"begin":"/\\*","end":"\\*/","name":"comment.block",
+      "patterns":[{"include":"#comment"},{"match":"\\)","name":"constant.numeric"}]}}
+}"""
+
+internal fun Array<CodeToken>.summary(): String = joinToString(" ") { t ->
+    f"${t.range.start}..${t.range.end}:${t.category}"
+}
+
+private fun TextMateTokenizer.first(text: String): String = tokenizeLine(text, initialState)
+    .tokens
+    .summary()
+
+@Test
+private class CategoryTests {
+    @Test
+    fun defaultsUseEditorStylesAndIgnoreUnrecognizedPlainText() {
+        val source = """{"scopeName":"source","patterns":[
+            {"match":"a","name":"storage.modifier.public"},
+            {"match":"b","name":"keyword.control"},
+            {"match":"c","name":"constant.numeric.float"},
+            {"match":"d","name":"constant.language"},
+            {"match":"e","name":"entity.name.type"},
+            {"match":"f","name":"meta.annotation"},
+            {"match":"g","name":"string"},
+            {"match":"h","name":"comment.line"},
+            {"match":"i","name":"keywords.fake"}
+        ]}"""
+        TextMateGrammar
+            .loadJson(source)
+            .use { grammar ->
+                val tokenizer = TextMateTokenizer(grammar)
+                assertEquals(
+                    "0..2:keyword 2..3:number 3..4:literal 4..5:type 5..6:annotation 6..7:string 7..8:comment",
+                    tokenizer.first("abcdefghi")
+                )
+                assertEquals("", tokenizer.first("i中🙂"))
+            }
+    }
+
+    @Test
+    fun explicitDotPrefixesWinTiesAndNearestRecognizedScopeWins() {
+        val source = """{"scopeName":"s","patterns":[
+          {"match":"a","name":"keyword.control.loop"},
+          {"match":"b","name":"keyword.controller"},
+          {"match":"c","name":"keyword.control.loop punctuation.x"},
+          {"match":"d","name":"keyword.control.loop type.special"}
+        ]}"""
+        TextMateGrammar
+            .loadJson(source)
+            .use { g ->
+                val styles = HashMap<String, String>()
+                styles.put("keyword", "base")
+                styles.put("keyword.control", "control")
+                styles.put("type", "inner")
+                val tokenizer = TextMateTokenizer(g, styles)
+                styles.clear()
+                assertEquals(
+                    "0..1:control 1..2:base 2..3:control 3..4:inner",
+                    tokenizer.first("abcd")
+                )
+                assertFailsWith<IllegalArgumentException> {
+                    TextMateTokenizer(g, mapOf(("keyword", " ")))
+                }
+            }
+    }
+
+    @Test
+    fun preserveEditingRulesAndIgnoreBracketsInsideStyledCaptures() {
+        TextMateGrammar
+            .loadJson(sample)
+            .use { g ->
+                val text = "(\")\" /* ) */)"
+                assertEquals("1..4:string 5..12:comment", TextMateTokenizer(g).first(text))
+                val tokenizer = TextMateTokenizer(
+                    g,
+                    mapOf(("punctuation.other", "marks"), ("constant.numeric", "digits"))
+                )
+                assertEquals(
+                    "1..2:string 2..3:string.marks 3..4:string 5..8:comment 8..9:comment.digits 9..12:comment",
+                    tokenizer.first(text)
+                )
+                val base = scoopCodeLanguage()
+                val language = base.withTextMate(tokenizer)
+                assertEquals(base.wordPattern, language.wordPattern)
+                assertEquals(base.lineComment, language.lineComment)
+                assertEquals(base.blockComment, language.blockComment)
+                assertEquals(base.autoCloseBefore, language.autoCloseBefore)
+                assertTrue(base.brackets === language.brackets)
+                assertTrue(base.autoClosingPairs === language.autoClosingPairs)
+                assertTrue(base.surroundingPairs === language.surroundingPairs)
+                assertEquals(base.enter!!("(", ")"), language.enter!!("(", ")"))
+                CodeEditorState(CodeDocument(text, Some(language)))
+                    .use { editor ->
+                        assertEquals(Some(12L), editor.matchingBrackets(0L)?.partner?.start)
+                        assertEquals(None, editor.matchingBrackets(8L)?.partner?.start)
+                    }
+            }
+    }
+
+    @Test
+    fun reportScannerProblemsWithoutReturningEmptyOrInvalidTokens() {
+        val json =
+            """{"scopeName":"s","patterns":[{"match":"中","name":"keyword"},{"match":"(?=!)"}]}"""
+        TextMateGrammar
+            .loadJson(json)
+            .use { g ->
+                val errors = ArrayList<String>()
+                val tokenizer = TextMateTokenizer(
+                    g,
+                    onProblem = Some(
+                        { e ->
+                            errors.add(e.path);
+                            Unit
+                        }
+                    )
+                )
+                assertEquals("0..3:keyword", tokenizer.first("中!"))
+                assertEquals("", tokenizer.first("other"))
+                assertEquals("patterns[1].match", errors.joinToString())
+            }
+    }
+
+    @Test
+    fun rejectStateFromAnotherGrammarOrMapping() {
+        TextMateGrammar
+            .loadJson(sample)
+            .use { g ->
+                val a = TextMateTokenizer(g)
+                val b = TextMateTokenizer(g, mapOf(("keyword", "name")))
+                assertFalse(a.initialState.same(b.initialState))
+                assertFalse(a.initialState.same(scoopCodeLanguage().tokenizer!!.initialState))
+                assertFailsWith<IllegalArgumentException> { a.tokenizeLine("", b.initialState) }
+                assertFailsWith<IllegalArgumentException> {
+                    a.tokenizeLine("", scoopCodeLanguage().tokenizer!!.initialState)
+                }
+                val left = a.tokenizeLine("/*", a.initialState)
+                val right = a.tokenizeLine("let /*", a.initialState)
+                assertTrue(left.endState.same(right.endState))
+                assertFalse(left.endState.same(a.tokenizeLine("/* /*", a.initialState).endState))
+            }
+    }
+}

@@ -1,0 +1,91 @@
+package scoop.textmate
+
+import scoop.test.*
+
+// Reference stacks from vscode-textmate 9.4.1 with vscode-oniguruma 2.0.1.
+// Offsets below count UTF-8 bytes after clipping the extra LF and joining equal spans.
+@Test
+private class ReferenceTests {
+    @Test
+    fun sampleGrammarRescansTheSecondLineWithTheEditedEntryState() {
+        val source = """{
+          "scopeName": "source.sample",
+          "patterns": [
+            { "include": "#comments" },
+            { "match": "\\b(let|var)\\b", "name": "keyword.declaration.sample" }
+          ],
+          "repository": {
+            "comments": { "begin": "/\\*", "end": "\\*/", "name": "comment.block.sample" }
+          }
+        }"""
+        val keyword = "source.sample keyword.declaration.sample"
+        val comment = "source.sample comment.block.sample"
+        TextMateGrammar
+            .loadJson(source)
+            .use { g ->
+                val opened = g.first("let x /* A")
+                opened.expect(f"0..3 ${keyword}", "3..6 source.sample", f"6..10 ${comment}")
+                val next = g.tokenizeLine("中 */ var", opened.endState)
+                next.expect(f"0..6 ${comment}", "6..7 source.sample", f"7..10 ${keyword}")
+                val edited = g.first("let x   A")
+                edited.expect(f"0..3 ${keyword}", "3..9 source.sample")
+                val updated = g.tokenizeLine("中 */ var", edited.endState)
+                updated.expect("0..7 source.sample", f"7..10 ${keyword}")
+                assertTrue(updated.endState.same(next.endState))
+                g
+                    .first("var🙂let")
+                    .expect(f"0..3 ${keyword}", "3..7 source.sample", f"7..10 ${keyword}")
+                g.first("variable").expect("0..8 source.sample")
+                g.first("let你好").expect("0..9 source.sample")
+            }
+    }
+
+    @Test
+    fun capturesLookaheadAndNestedContentAcrossAnEmptyLine() {
+        val source = """{
+          "scopeName":"source.test",
+          "patterns":[
+            {"include":"#comment"},
+            {"name":"constant.numeric","match":"(\\d+)([a-z]+)?",
+                "captures":{"1":{"name":"value"},"2":{"name":"unit"}}},
+            {"name":"word","match":"^(?:a|b)+(?=!)"}
+          ],
+          "repository":{"comment":{"begin":"/\\*","end":"\\*/","name":"comment.block",
+              "contentName":"body","patterns":[{"include":"#comment"}]}}
+        }"""
+        TextMateGrammar
+            .loadJson(source)
+            .use { g ->
+                g
+                    .first("123kg 🙂 45")
+                    .expect(
+                        "0..3 source.test constant.numeric value",
+                        "3..5 source.test constant.numeric unit", "5..11 source.test",
+                        "11..13 source.test constant.numeric value"
+                    )
+                val start = g.first("ab! /* foo")
+                start
+                    .expect(
+                        "0..2 source.test word", "2..4 source.test",
+                        "4..6 source.test comment.block",
+                        "6..10 source.test comment.block body"
+                    )
+                val nested = g.tokenizeLine("/* 中 */", start.endState)
+                nested
+                    .expect(
+                        "0..2 source.test comment.block body comment.block",
+                        "2..7 source.test comment.block body comment.block body",
+                        "7..9 source.test comment.block body comment.block"
+                    )
+                val blank = g.tokenizeLine("", nested.endState)
+                blank.expect()
+                g
+                    .tokenizeLine("🙂 */ 42", blank.endState)
+                    .expect(
+                        "0..5 source.test comment.block body",
+                        "5..7 source.test comment.block", "7..8 source.test",
+                        "8..10 source.test constant.numeric value"
+                    )
+            }
+    }
+}

@@ -59,17 +59,52 @@ class SplitEditor(scope: ComponentScope) : Component(scope) {
 
 文档可以脱离窗口使用。`document.applyEdits` 接受同一版本的一批 UTF-8 字节范围替换。视图操作通过 `executeEdits` 加入同一份撤销历史。宿主也可以登记动作、设置范围装饰，或安装跟随文档位置的控件、行前／行后批注、按需解析的 CodeLens 按钮，以及参与折行和点击的行内提示。详见[公开接口约定](docs/SPEC.md)和[设计](docs/DESIGN.md)。
 
+## 可选的 TextMate 着色
+
+[`scoop.textmate`](extensions/scoop.textmate) 单独加载 `.tmLanguage.json`，按逻辑行返回带完整作用域的 UTF-8 字节区间。需要在编辑器中着色时，再依赖 [`scoop.ui.editor.textmate`](extensions/scoop.ui.editor.textmate)。首版支持静态 `match`、`begin/end`、捕获组和递归引用。[支持范围与真实语法验证](docs/LANGUAGE-EXTENSIONS.md#22-可承诺的格式范围)列出了尚未支持的 Oniguruma 语法和规则。
+
+```scoop
+import scoop.textmate.*
+import scoop.ui.editor.*
+import scoop.ui.editor.textmate.*
+
+fun preview(text: String, json: String) {
+    TextMateGrammar.loadJson(json).use { grammar ->
+        val language = scoopCodeLanguage().withTextMate(TextMateTokenizer(grammar))
+        val document = CodeDocument(text, Some(language))
+        for (token in document.lineTokens(0L))
+            println(token.category)
+    }
+}
+```
+
+[双视图示例](extensions/scoop.ui.editor.textmate/examples/split)让两栏共享文档、撤销历史和着色缓存。删除第 2 行开头的 `/`，观察两侧注释内的代码如何恢复着色，再在另一侧撤销。
+
+```sh
+scoop run extensions/scoop.ui.editor.textmate --example split --release
+```
+
 ## 本地验证
 
-宿主需要安装 Scoop 工具链和当前平台的 GUI 组件。2026-12-12 使用 `~/.scoop` 的 Scoop `0.1.0-alpha.1`（`f8c910eb4a93`）在本机 macOS AArch64、release 模式验证：库及测试和 Playground 检查通过，Playground 原生构建通过，55 项 AppKit 测试全部通过，覆盖编辑、原生输入、焦点和辅助技术。性能测量使用下方独立入口。[原生无障碍接口](https://github.com/scoop-lang/scoop/pull/219) · [视口滚动条](https://github.com/scoop-lang/scoop/pull/222) · [跨 Cone 泛型修复](https://github.com/scoop-lang/scoop/pull/225)
+宿主需要安装 Scoop 工具链和当前平台的 GUI 组件。2026-12-13 在 macOS arm64 使用 Scoop `0.1.0-alpha.3`（`8efe3a6de`）完成 Release 验收。88 项 AppKit 测试、12 项性能测量、2 项 Playground 测试和 28 项 TextMate 库及示例测试全部通过。Playground 和 TextMate 双视图示例均通过原生构建。[原生无障碍接口](https://github.com/scoop-lang/scoop/pull/219) · [视口滚动条](https://github.com/scoop-lang/scoop/pull/222) · [跨 Cone 泛型修复](https://github.com/scoop-lang/scoop/pull/225)
 
 `validation/appkit.sh` 在当前 macOS 桌面会话中以前台应用运行测试，覆盖真实原生输入、拖选、窗口焦点和辅助技术。可按用例或测试容器名称筛选。性能测量比较十万短行和同字节数的单条长行，分别在普通及开启扩展时各启动三个新进程。[本机测量结果](docs/PERFORMANCE.md)
 
 ```sh
 scoop check . --tests --release
+scoop test . --example playground --release
 ./validation/appkit.sh
 ./validation/appkit.sh test NativePointerTests ViewportCommandTests
 ./validation/appkit.sh benchmark
+```
+
+两个扩展各有独立的 Cone。下面的测试使用内置样本，无需 Node.js 或语言服务器。
+
+```sh
+scoop test extensions/scoop.textmate --release
+scoop test extensions/scoop.ui.editor.textmate --release
+scoop test extensions/scoop.ui.editor.textmate --example split --release
+scoop build extensions/scoop.ui.editor.textmate --examples --release
 ```
 
 Linux 和 Windows 的原生协议用例需要一个独立客户端。先运行常规测试，再从仓库根目录启动相应客户端。[桌面协议验证入口](validation/desktop.py)

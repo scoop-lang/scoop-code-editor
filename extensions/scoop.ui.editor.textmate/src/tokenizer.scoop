@@ -1,0 +1,133 @@
+package scoop.ui.editor.textmate
+
+import scoop.collections.*
+import scoop.text.*
+import scoop.textmate.*
+import scoop.ui.editor.*
+import scoop.window.Utf8Range
+
+private class TokenState(val owner: TextMateTokenizer, val state: GrammarState) : CodeTokenState {
+    public override fun same(other: CodeTokenState): Boolean {
+        val next = other as? TokenState ?: return false
+        return owner === next.owner && state.same(next.state)
+    }
+}
+
+private val defaults = mapOf(
+    ("keyword", "keyword"),
+    ("storage.modifier", "keyword"),
+    ("comment", "comment"),
+    ("string", "string"),
+    ("constant", "literal"),
+    ("constant.numeric", "number"),
+    ("storage.type", "type"),
+    ("entity.name.type", "type"),
+    ("entity.name.class", "type"),
+    ("support.type", "type"),
+    ("meta.annotation", "annotation"),
+    ("storage.type.annotation", "annotation")
+)
+
+private fun inScope(name: String, prefix: String): Boolean {
+    return name == prefix || name.startsWith(prefix + ".")
+}
+
+/** Map static scope names to editor categories. The caller owns the grammar. */
+public class TextMateTokenizer public constructor(
+    private val grammar: TextMateGrammar,
+    categories: Map<String, String> = emptyMap(),
+    private val onProblem: ((GrammarException) -> Unit)? = None
+) : CodeTokenizer {
+    private val custom = HashMap<String, String>()
+
+    init {
+        for (item in categories) {
+            if (item.key.trim() == "" || item.value.trim() == "")
+                throw IllegalArgumentException(Some("expected a scope prefix and category"))
+            custom.put(item.key, item.value)
+        }
+    }
+
+    public override val initialState: CodeTokenState get() = TokenState(this, grammar.initialState)
+
+    private fun category(scopes: Array<String>): String? {
+        var chosen: String? = None
+        var explicit = false
+        var i = scopes.size
+        while (i > 0L) {
+            i -= 1L
+            val scope = scopes[i]
+            if (chosen == None) {
+                var name = scope
+                while (true) {
+                    val overrideName = custom[name]
+                    chosen = if (overrideName != None) overrideName else defaults[name]
+                    if (chosen != None) {
+                        explicit = overrideName != None
+                        break
+                    }
+                    val end = name.lastIndexOf('.')
+                    if (end < 0L) break
+                    name = name.substring(0L, end)
+                }
+            }
+
+            // Bracket matching relies on these lexical boundaries even when
+            // a nested capture has a more specific style than the enclosing token.
+            if (inScope(scope, "comment"))
+                return Some(protectedCategory("comment", chosen, explicit))
+            if (inScope(scope, "string")) return Some(protectedCategory("string", chosen, explicit))
+        }
+        return chosen
+    }
+
+    private fun protectedCategory(base: String, chosen: String?, explicit: Boolean): String {
+        val name = chosen ?: return base
+        if (inScope(name, base)) return name
+        return if (explicit) base + "." + name else base
+    }
+
+    public override fun tokenizeLine(text: String, state: CodeTokenState): CodeTokenLine {
+        val current = state as?
+            TokenState ?:
+            throw IllegalArgumentException(Some("expected a TextMate state"))
+        if (current.owner !== this)
+            throw IllegalArgumentException(Some("state belongs to a different tokenizer"))
+        val line = grammar.tokenizeLine(text, current.state)
+        val result = ArrayList<CodeToken>()
+        for (token in line.tokens) {
+            val name = category(token.scopes) ?: continue
+            if (result.size > 0L) {
+                val last = result[result.size - 1L]
+                if (last.category == name && last.range.end == token.start) {
+                    result[result.size - 1L] = CodeToken(
+                        Utf8Range(last.range.start, token.end),
+                        name
+                    )
+                    continue
+                }
+            }
+            result.add(CodeToken(Utf8Range(token.start, token.end), name))
+        }
+        reportProblem(line.problem)
+        return CodeTokenLine(result.toArray(), TokenState(this, line.endState))
+    }
+
+    private fun reportProblem(problem: GrammarException?) {
+        val error = problem ?: return
+        onProblem?.invoke(error)
+    }
+}
+
+/** Install the tokenizer while preserving the host's editing rules. */
+public fun CodeLanguage.withTextMate(tokenizer: TextMateTokenizer): CodeLanguage = CodeLanguage(
+    wordPattern = wordPattern,
+    lineComment = lineComment,
+    blockComment = blockComment,
+    brackets = brackets,
+    autoClosingPairs = autoClosingPairs,
+    autoCloseBefore = autoCloseBefore,
+    surroundingPairs = surroundingPairs,
+    enter = enter,
+    tokenizer = Some(tokenizer)
+)

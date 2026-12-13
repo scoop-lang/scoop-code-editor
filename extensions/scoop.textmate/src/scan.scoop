@@ -1,0 +1,135 @@
+package scoop.textmate
+
+import scoop.collections.*
+import scoop.regex.*
+
+// Keep each expression's next match for this line. findAll reuses its scalar
+// index. If another rule consumed part of a match, restart at the new position
+// to allow overlapping alternatives without losing the leading context.
+private class Search(val expression: Expression, val text: String, start: Long) {
+    private var matches = expression.regex.findAll(text, start).iterator()
+    private var hit = matches.next()
+
+    fun from(offset: Long): MatchResult? {
+        val previous = hit ?: return None
+        if (previous.range.start >= offset) return hit
+        if (previous.range.endExclusive != offset)
+            matches = expression.regex.findAll(text, offset).iterator()
+        hit = matches.next()
+        return hit
+    }
+}
+
+private class Candidate(
+    val rule: Rule,
+    val pattern: Expression,
+    val result: MatchResult,
+    val closing: Boolean
+)
+
+internal class LineScanner(
+    private val grammar: TextMateGrammar,
+    text: String,
+    incoming: GrammarState
+) {
+    private val input = text + "\n"
+    private val output = LineScopes(text)
+    private val rootScopes = [grammar.scopeName]
+    private val searches = HashMap<Long, Search>()
+    private var top = incoming.top
+    private var position = 0L
+    private val opened = HashSet<Long>()
+    private var beforeOpen = incoming.top
+
+    private fun scopes(): Array<String> = top?.contentScopes ?: rootScopes
+
+    private fun prefer(
+        best: Candidate?,
+        rule: Rule,
+        pattern: Expression,
+        closing: Boolean
+    ): Candidate? {
+        val hit = try {
+            val search = searches.getOrPut(pattern.id) { Search(pattern, input, position) }
+            search.from(position) ?: return best
+        } catch (error: RegexMatchException) {
+            throw pattern.at.error(error.detail)
+        }
+        if (hit.range.start >= (best?.result?.range?.start ?: (output.limit + 1L))) return best
+        return Some(Candidate(rule, pattern, hit, closing))
+    }
+
+    private fun firstIn(body: RuleSet, initial: Candidate?): Candidate? {
+        var best = initial
+        for (rule in body.rules) {
+            if (best?.result?.range?.start == Some(position)) return best
+            best = prefer(best, rule, rule.start, false)
+        }
+        return best
+    }
+
+    private fun next(): Candidate? {
+        val frame = top ?: return firstIn(grammar.root, None)
+        val region = frame.region
+        if (!region.endLast) return firstIn(region.body, prefer(None, frame.rule, region.end, true))
+        val child = firstIn(region.body, None)
+        if (child?.result?.range?.start == Some(position)) return child
+        return prefer(child, frame.rule, region.end, true)
+    }
+
+    private fun finish(problem: GrammarException?): GrammarLine = GrammarLine(
+        output.finish(),
+        GrammarState(grammar, top, false),
+        problem
+    )
+
+    private fun stop(error: GrammarException): GrammarLine {
+        // Roll back only the zero-width transitions that consumed no input.
+        if (opened.size > 0L) top = beforeOpen
+        return finish(Some(error))
+    }
+
+    private fun stalled(pattern: Expression): GrammarLine = stop(
+        pattern.at.error(f"zero-width loop at scalar ${position}")
+    )
+
+    internal fun scan(): GrammarLine {
+        while (position < output.limit) {
+            val hit = try {
+                next() ?: break
+            } catch (error: GrammarException) {
+                return stop(error)
+            }
+            val range = hit.result.range
+            val start = range.start
+            val end = range.endExclusive
+            output.emit(position, start, scopes())
+            if (position < start || start < end) opened.clear()
+            position = end
+            val rule = hit.rule
+            if (hit.closing) {
+                val frame = top!!
+                if (start == end && opened.contains(rule.start.id)) return stalled(hit.pattern)
+                output.match(hit.result, frame.delimiterScopes, hit.pattern.captures)
+                top = frame.parent
+                continue
+            }
+
+            val names = extend(scopes(), rule.names)
+            output.match(hit.result, names, hit.pattern.captures)
+            when (rule.region) {
+                case Some(val region) -> {
+                    if (start == end) {
+                        if (opened.size == 0L) beforeOpen = top
+                        if (!opened.add(rule.start.id)) return stalled(hit.pattern)
+                    }
+                    top = Some(Frame(top, rule, region, names, extend(names, region.content)))
+                }
+
+                case None -> if (start == end) return stalled(hit.pattern)
+            }
+        }
+        output.emit(position, output.limit, scopes())
+        return finish(None)
+    }
+}

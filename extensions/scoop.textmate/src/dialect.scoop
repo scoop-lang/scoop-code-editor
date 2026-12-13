@@ -1,0 +1,47 @@
+package scoop.textmate
+
+import scoop.text.indexOf
+
+private fun isAsciiAlphaNumeric(ch: Char): Boolean {
+    if (ch >= '0' && ch <= '9') return true
+    if (ch >= 'A' && ch <= 'Z') return true
+    return ch >= 'a' && ch <= 'z'
+}
+
+// Only recognize constructs with the supported meaning in both dialects. PCRE2
+// still parses the pattern and reports its own syntax errors and offsets.
+internal fun checkDialect(pattern: String, at: RulePath) {
+    val chars = pattern.toCharArray()
+    var i = 0L
+    var inside = false
+    while (i < chars.size) {
+        val c = chars[i]
+        i += 1L
+        if (c == '\\' && i < chars.size) {
+            val escaped = chars[i]
+            i += 1L
+            if (isAsciiAlphaNumeric(escaped) && "bBdDsSwWtnrfaex".indexOf(escaped) < 0L)
+                throw at.error(f"unsupported escape \\${escaped}")
+            continue
+        }
+        if (inside) {
+            if (c == ']') inside = false
+            if (c == '[' || c == '&' && i < chars.size && chars[i] == '&')
+                throw at.error("unsupported nested character class or intersection")
+            continue
+        }
+        if (c == '[') {
+            inside = true
+            continue
+        }
+        if (c != '(') continue
+        if (i < chars.size && chars[i] == '*') throw at.error("unsupported regex verb")
+        if (i >= chars.size || chars[i] != '?') continue
+        if (i + 1L >= chars.size) throw at.error("incomplete group")
+        val kind = chars[i + 1L]
+        if (kind == ':' || kind == '=' || kind == '!') continue
+        if (kind == '<' && i + 2L < chars.size && (chars[i + 2L] == '=' || chars[i + 2L] == '!'))
+            continue
+        throw at.error("unsupported group, subroutine or inline option")
+    }
+}

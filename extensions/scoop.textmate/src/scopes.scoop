@@ -1,0 +1,96 @@
+package scoop.textmate
+
+import scoop.collections.*
+import scoop.regex.MatchResult
+
+internal fun extend(scopes: Array<String>, names: Array<String>): Array<String> {
+    if (names.size == 0L) return scopes
+    return Array<String>(scopes.size + names.size) { i ->
+        if (i < scopes.size) scopes[i] else names[i - scopes.size]
+    }
+}
+
+private fun sameScopes(a: Array<String>, b: Array<String>): Boolean {
+    if (a.size != b.size) return false
+    for (i in 0L..<a.size)
+        if (a[i] != b[i]) return false
+    return true
+}
+
+private class Span(val start: Long, val end: Long, val names: Array<String>)
+
+// Regex uses scalar indices. Both edges of the extra LF map to the real end
+// of the line, so a delimiter can consume it without creating a phantom token.
+internal class LineScopes(text: String) {
+    private val offsets = ArrayList<Long>()
+    private val tokens = ArrayList<ScopeToken>()
+    init {
+        var offset = 0L
+        offsets.add(offset)
+        for (ch in text) {
+            if (ch == '\n' || ch == '\r')
+                throw IllegalArgumentException(Some("expected a line without a line break"))
+            val cp = ch.code
+            offset += if (cp < 128) 1L else if (cp < 2048) 2L else if (cp < 65536) 3L else 4L
+            offsets.add(offset)
+        }
+        offsets.add(offset)
+    }
+
+    val limit: Long get() = offsets.size - 1L
+
+    fun finish(): Array<ScopeToken> = tokens.toArray()
+
+    fun emit(from: Long, to: Long, scopes: Array<String>) {
+        val start = offsets[from]
+        val end = offsets[to]
+        if (end <= start) return
+        if (tokens.size > 0L) {
+            val last = tokens.size - 1L
+            val prev = tokens[last]
+            if (prev.end == start && sameScopes(prev.scopes, scopes)) {
+                tokens[last] = ScopeToken(prev.start, end, prev.scopes)
+                return
+            }
+        }
+        tokens.add(ScopeToken(start, end, scopes))
+    }
+
+    fun match(result: MatchResult, scopes: Array<String>, captures: Array<Capture>) {
+        val from = result.range.start
+        val to = result.range.endExclusive
+        if (from == to) return
+        if (captures.size == 0L) {
+            emit(from, to, scopes)
+            return
+        }
+
+        // Split at capture boundaries. Group numbers put enclosing captures
+        // before their children even when both spans share an endpoint.
+        val spans = ArrayList<Span>()
+        val cuts = ArrayList<Long>()
+        cuts.add(from)
+        cuts.add(to)
+        for (capture in captures) {
+            // A shared captures table may describe groups present only on begin or end.
+            if (capture.number >= result.groups.size) continue
+            val group = result.groups[capture.number] ?: continue
+            val a = if (from > group.range.start) from else group.range.start
+            val b = if (to < group.range.endExclusive) to else group.range.endExclusive
+            if (b <= a) continue
+            spans.add(Span(a, b, capture.names))
+            if (a > from) cuts.add(a)
+            if (b < to) cuts.add(b)
+        }
+        cuts.sort()
+        var start = from
+        for (end in cuts) {
+            if (end == start) continue
+            var stack = scopes
+            for (span in spans)
+                if (start >= span.start && end <= span.end) stack = extend(stack, span.names)
+            emit(start, end, stack)
+            start = end
+        }
+    }
+}

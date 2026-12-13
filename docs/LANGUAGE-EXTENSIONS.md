@@ -1,15 +1,15 @@
 # 编辑器语言扩展设计
 
-2026-12-13 · 设计提案。下文的库名和新接口用于评审，尚未发布。现有行为以[编辑器规范](SPEC.md)为准。
+2026-12-13 · TextMate 首版已实现，见第 2 节和[双视图示例](../extensions/scoop.ui.editor.textmate/examples/split)。LSP 和后续候选库仍为设计提案。编辑器现有行为以[编辑器规范](SPEC.md)为准。
 
 ## 1. 选择与边界
 
-建议做四个可独立选择的库。第一条交付路径是打开一份 TextMate 语法，在两个不同主题的编辑器中增量着色。第二条是同一份源码只向 `scoop-lsp` 打开一次，两个视图共享诊断，各自请求悬停和跳转。两条路径可以单独使用，任一条失败时普通编辑、历史和另一条路径仍可用。
+设计包含四个可独立选择的库。第一条交付路径是打开一份 TextMate 语法，在两个不同主题的编辑器中增量着色。第二条是同一份源码只向 `scoop-lsp` 打开一次，两个视图共享诊断，各自请求悬停和跳转。两条路径可以单独使用，任一条失败时普通编辑、历史和另一条路径仍可用。
 
-| 拟议 Cone | 主要 API | 直接使用的能力 | 不承担的工作 |
+| Cone | 主要 API | 直接使用的能力 | 不承担的工作 |
 | --- | --- | --- | --- |
-| `scoop.textmate` | `TextMateGrammar`、`GrammarState`、带作用域栈的区间 | `scoop.json`、首版的 `scoop.regex` 兼容子集 | 窗口、主题颜色、文件发现 |
-| `scoop.ui.editor.textmate` | `TextMateTokenizer` 实现 `CodeTokenizer` | `scoop.textmate`、`scoop.ui.editor` | 再维护一份文档或逐行缓存 |
+| [`scoop.textmate`](../extensions/scoop.textmate/src/grammar.scoop) | `TextMateGrammar`、`GrammarState`、`GrammarLine`、`ScopeToken` | `scoop.json`、首版的 `scoop.regex` 兼容子集 | 窗口、主题颜色、文件发现 |
+| [`scoop.ui.editor.textmate`](../extensions/scoop.ui.editor.textmate/src/tokenizer.scoop) | `TextMateTokenizer` 实现 `CodeTokenizer`，`CodeLanguage.withTextMate` 安装着色器 | `scoop.textmate`、`scoop.ui.editor` | 再维护一份文档或逐行缓存 |
 | `scoop.lsp` | `LspClient`、协商能力、类型化请求与通知 | `scoop.json`、`scoop.platform` 的进程和管道 | 编辑器对象、面板、文件写入 |
 | `scoop.ui.editor.lsp` | `LspDocument`、`LspEditor` | `scoop.lsp`、`scoop.ui.editor` | 启动策略、项目发现、跨文件写盘 |
 
@@ -32,7 +32,7 @@ flowchart LR
 
 ### 2.1 输入与输出
 
-先实现文本形式的 `.tmLanguage.json`。首版以 [TextMate 语法手册](https://macromates.com/manual/en/language_grammars) 和 [VS Code 的语法说明](https://code.visualstudio.com/api/language-extensions/syntax-highlight-guide) 为依据。以下小语法同时是首个跨行测试的输入。
+首版读取文本形式的 `.tmLanguage.json`。以 [TextMate 语法手册](https://macromates.com/manual/en/language_grammars) 和 [VS Code 的语法说明](https://code.visualstudio.com/api/language-extensions/syntax-highlight-guide) 为依据。以下小语法同时是首个跨行测试的输入。
 
 ```json
 {
@@ -51,11 +51,12 @@ flowchart LR
 }
 ```
 
-| 接口草案 | 约定 |
+| TextMate 接口 | 约定 |
 | --- | --- |
-| `TextMateGrammar.loadJson(source, includedGrammars)` | 在安装前解析并编译一次。宿主按 `scopeName` 显式提供外部语法。错误带来源、规则路径及原因，例如 `repository.comments.end` |
-| `grammar.tokenizeLine(text, incoming)` | 输入不含行尾的逻辑行与不可变入口状态，输出按行内 UTF-8 字节排序的半开区间和出口状态。每段保存由外到内的 scope 栈 |
-| `TextMateTokenizer(grammar, categories)` | 将 scope 栈映射到 `CodeToken.category`。用 `CodeLanguage(tokenizer = Some(...))` 接入。主题单独选择 |
+| `TextMateGrammar.loadJson(source, includedGrammars, sourceName)` | 在安装前解析并编译一次。可选的 `includedGrammars` 按 `scopeName` 映射到外部语法的 JSON 文本。加载错误 `GrammarException` 带来源、规则路径及原因，例如 `repository.comments.end` |
+| `grammar.tokenizeLine(text, incoming)` | 输入不含 CR 或 LF 的逻辑行。首行传 `grammar.initialState`，后续传上一行的 `GrammarLine.endState`。每个 `ScopeToken(start, end, scopes)` 保存行内 UTF-8 字节半开区间和由外到内的作用域栈 |
+| `TextMateTokenizer(grammar, categories, onProblem)` | 将作用域栈映射到 `CodeToken.category`，可选的前缀映射覆盖默认表。无进展循环或正则执行失败时，`GrammarLine.problem` 给出定位，适配库保留此前的 token 并同步通知可选的 `onProblem` |
+| `language.withTextMate(tokenizer)` | 返回带有新着色器的 `CodeLanguage`，保留原有的词边界、注释、括号、成对输入和回车规则。也可直接用 `CodeLanguage(tokenizer = Some(tokenizer))` |
 | `grammar.close()` | 宿主在最后一份文档解除引用后释放编译好的正则。替换语法先编译新版本，成功后再切换，加载失败保留旧版本 |
 
 对 `let x /* A` 和 `中 */ var` 两行，第一行的 `let` 占 `[0,3)`，注释从字节 6 起延续到下一行。第二行 `中 */` 占 `[0,6)`，`var` 占 `[7,10)`。删掉第一行的 `/*` 后，下一行从普通状态重新扫描。仅更换右侧视图的主题时，两行都无须重新扫描。
@@ -64,13 +65,22 @@ flowchart LR
 
 | 阶段 | 内容 | 边界 |
 | --- | --- | --- |
-| 首版 | `scopeName`、有序 `patterns`、`repository`、`include` 的 `#规则` / `$self` / 已登记的外部作用域、`match`、`begin/end`、`name/contentName`、三种 captures 的静态名称、`applyEndPatternLast` | 捕获组号含 0。开始和结束定界符使用 `name`，正文另叠 `contentName`。未解析的引用、影响匹配的未知规则或未支持的正则在加载时报告 |
+| 首版 | `scopeName`、有序 `patterns`、`repository`、`include` 的 `#规则` / `$self` / 已登记的 `scope` 或 `scope#规则`、`match`、`begin/end`、`name/contentName`、静态 `captures`、`beginCaptures`、`endCaptures`、`applyEndPatternLast` | 捕获组号含 0。定界符使用 `name`，正文另叠 `contentName`。两端各自的捕获表优先，缺省时使用 `captures`，未参与匹配的组不输出。未解析的引用、影响匹配的未知规则或未支持的正则在加载时报告 |
 | 兼容扩展 | XML plist 形式的 `.tmLanguage`、嵌套 repository、`$base`、动态 `end` 反向引用、`begin/while`、捕获再着色、注入和嵌入语言 | XML 与 JSON 生成同一规则图。按真实语法样本逐项加入。动态结束符须保存对应捕获文本，不能只保存规则编号 |
 | 分开评审 | `.tmTheme`、完整 scope selector、VS Code 扩展包发现、语言编辑配置 | 不从语法文件推断缩进、自动闭合、快捷键或命令 |
 
 **正则兼容是第一项可行性验证。** [vscode-textmate](https://github.com/microsoft/vscode-textmate) 使用 Oniguruma 方言，现有 [`scoop.regex`](https://github.com/scoop-lang/scoop/blob/main/docs/specs/SCOOP-REGEX-SPEC.md) 使用 PCRE2，索引按 Unicode 标量计。两者即使都能编译某个表达式，语义也可能不同。首版只承诺经过差分测试的共同子集，包括字面量、常用字符类、分组、选择、量词、行首尾和词边界。`\G`、`\A`、`\z`、子程序调用及引擎专有选项先明确报出所在规则。禁止静默跳过规则或改写整个正则。
 
-先取一份基础语言、一份带嵌套注释的语言和一份有 heredoc 的真实语法，固定版本和许可，列出无法加载的具体规则。用同版 [vscode-textmate 的逐行实现](https://github.com/microsoft/vscode-textmate/blob/main/src/grammar/grammar.ts) 生成参考结果，在测试侧把 UTF-16 偏移转成 UTF-8 再比较。若目标语法大量依赖方言差异，先验证可维护的原生兼容引擎再扩大支持范围。[原 Oniguruma 仓库](https://github.com/kkos/oniguruma) 已归档，当前设计不引入该依赖。
+加载器也会拒绝动态名称、反向引用、内联选项、命名组和字符类交集等写法。具体检查见[正则兼容范围](../extensions/scoop.textmate/src/dialect.scoop)。若目标语法大量依赖方言差异，需要先验证可维护的原生兼容引擎。[原 Oniguruma 仓库](https://github.com/kkos/oniguruma) 已归档，当前实现不引入该依赖。
+
+以下样本来自 VS Code `1.100.0` 的 JSON 语法。表中记录了原始文件的第一处加载错误。宿主可根据 `GrammarException.source`、`path` 和 `detail` 定位，加载失败时继续使用旧语言。第三方语法文件仅用于外部对照。
+
+| 语法 | 上游版本与许可 | 加载结果 |
+| --- | --- | --- |
+| [Diff](https://github.com/microsoft/vscode/blob/1.100.0/extensions/diff/syntaxes/diff.tmLanguage.json) | [0593bb7](https://github.com/textmate/diff.tmbundle/commit/0593bb775eab1824af97ef2172fd38822abd97d7) · [TextMate Bundle License](https://github.com/microsoft/vscode/blob/1.100.0/extensions/diff/cgmanifest.json) | 加载成功。文件头、变更区块、增删行、中文和 emoji 共 21 行，40 个区间与参考结果一致 |
+| [INI](https://github.com/microsoft/vscode/blob/1.100.0/extensions/ini/syntaxes/ini.tmLanguage.json) | [2af0cbb](https://github.com/textmate/ini.tmbundle/commit/2af0cbb0704940f967152616f2f1ff0aae6287a6) · [TextMate Bundle License](https://github.com/microsoft/vscode/blob/1.100.0/extensions/ini/cgmanifest.json) | `patterns[0].end` 的 `(?!\G)` 使用了 `\G` |
+| [Rust](https://github.com/microsoft/vscode/blob/1.100.0/extensions/rust/syntaxes/rust.tmLanguage.json) | [0.6.1 · 268fd42](https://github.com/dustypomerleau/rust-syntax/commit/268fd42cfd4aa96a6ed9024a2850d17d6cd2dc7b) · [MIT](https://github.com/microsoft/vscode/blob/1.100.0/extensions/rust/cgmanifest.json) | `patterns[1].patterns` 在 `match` 下又定义了子规则 |
+| [Shell](https://github.com/microsoft/vscode/blob/1.100.0/extensions/shellscript/syntaxes/shell-unix-bash.tmLanguage.json) | [1.8.7 · 35020b0](https://github.com/jeff-hykin/better-shell-syntax/commit/35020b0bd79a90d3b262b4c13a8bb0b33adc1f45) · [MIT](https://github.com/microsoft/vscode/blob/1.100.0/extensions/shellscript/cgmanifest.json) | `repository.alias_statement.beginCaptures.2.patterns` 需要对捕获内容再着色 |
 
 ### 2.3 扫描、复用和主题
 
@@ -153,11 +163,14 @@ flowchart LR
 
 每个 Cone 使用自己的 `scoop.test` 用例。纯语法、协议编解码和坐标换算不启动窗口。只有实际跨进程、窗口和输入法行为走对应的集成入口。参考引擎用于生成和复核少量测试样本，普通宿主无须安装 Node.js。
 
-### 本次设计验证
+### TextMate 首版验证
 
-在 macOS arm64 上用外部参考引擎和现有语言服务器验证了三个假设。四个拟议库尚未实现。
+在 macOS arm64 上用 [`vscode-textmate` 9.4.1](https://www.npmjs.com/package/vscode-textmate/v/9.4.1) 和 [`vscode-oniguruma` 2.0.1](https://www.npmjs.com/package/vscode-oniguruma/v/2.0.1) 逐行生成参考结果。每行沿用上行的状态，裁去虚拟换行，按前缀的 UTF-8 字节数换算 UTF-16 偏移，合并相邻同栈区间，比较起止字节和整条作用域栈。Diff、第 2.1 节示例、嵌套注释与捕获、双视图示例共 51 行，107 个区间全部一致。仓库保留了[代表性对照用例](../extensions/scoop.textmate/tests/reference.scoop)和[增量与全量扫描对照](../extensions/scoop.ui.editor.textmate/tests/incremental.scoop)。
 
-- **跨行语法。** `vscode-textmate` 9.4.1 与 `vscode-oniguruma` 2.0.1 载入 §2.1 的 JSON。合并相邻同作用域区间并换算成 UTF-8 后，第二行的注释和关键词分别为 `[0,6)`、`[7,10)`。移除前一行的注释起点后，只余关键词。该结果可作为实现对照，尚未验证 PCRE2 的兼容范围。
+### LSP 设计验证
+
+以下为 macOS arm64 上与现有语言服务器的协议实验，两个 LSP 库仍待实现。
+
 - **能力协商。** 用 Scoop 0.1.0-alpha.3（`8efe3a6de`）启动 `scoop-lsp --stdio`。分别传入 `["utf-8","utf-16"]`、`["utf-16"]` 和省略编码列表，返回 `utf-8`、`utf-16`、`utf-16`。三次均返回增量同步、打开／关闭、保存时不附正文、悬停和以 `.` 触发的补全，并能正常关闭。其余能力按[服务器实际声明](https://github.com/scoop-lang/scoop/blob/8efe3a6de68016df351e22d29d31375db304005c/compiler/lsp/src/initialize.rs)协商。
 - **同一行两处增量编辑。** 打开含 CRLF 的文件，第二行为 `public fun sample(): String { val a = "🙂"; return a }`。在同一条 `didChange` 中先将引用改为 `aa`，再将声明改为 `aa`。引用原列号在 UTF-8 下为 53、UTF-16 下为 51。两组 `textDocument/definition` 均跳回第 1 行的 `[34,36)`，验证了倒序和编码换算。
 

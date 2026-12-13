@@ -1,0 +1,82 @@
+package scoop.textmate
+
+import scoop.collections.*
+import scoop.regex.Regex
+
+/** A load error or a rule that failed while scanning a line. */
+public class GrammarException internal constructor(
+    public val source: String,
+    public val path: String,
+    public val detail: String
+) : Exception(Some(f"${source}: ${path}: ${detail}"))
+
+/** Nonempty, half-open UTF-8 byte interval, with scopes from the root to the innermost name. */
+public struct ScopeToken(val start: Long, val end: Long, val scopes: Array<String>)
+
+/** Immutable continuation for one grammar. Equivalent states can reuse the same suffix. */
+public class GrammarState internal constructor(
+    internal val grammar: TextMateGrammar,
+    internal val top: Frame?,
+    internal val firstLine: Boolean
+) {
+    public fun same(other: GrammarState): Boolean {
+        if (grammar !== other.grammar || firstLine != other.firstLine) return false
+        var left = top
+        var right = other.top
+        while (true) {
+            val a = left ?:
+                return when (right) {
+                    case None -> true
+                    case Some(_) -> false
+                }
+            val b = right ?: return false
+            if (a === b) return true
+            if (a.rule !== b.rule) return false
+            left = a.parent
+            right = b.parent
+        }
+    }
+}
+
+/** Tokens for one logical line. A problem preserves the prefix consumed before the offending rule. */
+public class GrammarLine internal constructor(
+    public val tokens: Array<ScopeToken>,
+    public val endState: GrammarState,
+    public val problem: GrammarException?
+)
+
+/** A reusable, explicitly owned TextMate JSON grammar, independent of any editor or theme. */
+public class TextMateGrammar internal constructor(
+    public val scopeName: String,
+    internal val root: RuleSet,
+    private val expressions: Array<Regex>
+) : Closeable {
+    private var closed = false
+    public val isClosed: Boolean get() = closed
+    public val initialState: GrammarState get() = GrammarState(this, None, true)
+
+    public companion object {
+        /** Included JSON documents are keyed by their declared scopeName. No files are loaded implicitly. */
+        public fun loadJson(
+            source: String,
+            includedGrammars: Map<String, String> = emptyMap(),
+            sourceName: String = "<grammar>"
+        ): TextMateGrammar = GrammarLoader().load(source, includedGrammars, sourceName)
+    }
+
+    /** Supply one logical line without its line break. The synthetic LF never enters the output. */
+    public fun tokenizeLine(text: String, incoming: GrammarState): GrammarLine {
+        if (closed) throw IllegalStateException(Some("grammar is closed"))
+        if (incoming.grammar !== this)
+            throw IllegalArgumentException(Some("state belongs to a different grammar"))
+        return LineScanner(this, text, incoming).scan()
+    }
+
+    /** Release all compiled patterns after detaching consumers. Repeated closes are harmless. */
+    public override fun close() {
+        if (closed) return
+        closed = true
+        for (regex in expressions)
+            regex.close()
+    }
+}

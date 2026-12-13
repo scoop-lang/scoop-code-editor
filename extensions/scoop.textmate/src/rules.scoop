@@ -1,0 +1,44 @@
+package scoop.textmate
+
+import scoop.regex.Regex
+
+internal class RulePath(val source: String, val path: String) {
+    fun field(key: String): RulePath = RulePath(source, if (path == "") key else f"${path}.${key}")
+    fun element(index: Long): RulePath = RulePath(source, f"${path}[${index}]")
+    fun error(detail: String): GrammarException = GrammarException(
+        source,
+        if (path == "") "$" else path,
+        detail
+    )
+}
+
+internal class Capture(val number: Long, val names: Array<String>)
+
+internal class Expression(
+    val id: Long,
+    val at: RulePath,
+    val regex: Regex,
+    val captures: Array<Capture>
+)
+
+// Include edges are resolved before the first line is scanned.
+internal class RuleSet {
+    var rules: Array<Rule> = []
+}
+
+internal class Region(
+    val end: Expression,
+    val endLast: Boolean,
+    val content: Array<String>,
+    val body: RuleSet
+)
+
+internal class Rule(val start: Expression, val names: Array<String>, val region: Region?)
+
+internal class Frame(
+    val parent: Frame?,
+    val rule: Rule,
+    val region: Region,
+    val delimiterScopes: Array<String>,
+    val contentScopes: Array<String>
+)

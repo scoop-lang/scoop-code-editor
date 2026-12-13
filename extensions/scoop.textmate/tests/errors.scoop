@@ -1,0 +1,114 @@
+package scoop.textmate
+
+import scoop.collections.*
+import scoop.test.*
+
+private fun reject(json: String, path: String) {
+    val error = assertFailsWith<GrammarException> {
+        TextMateGrammar.loadJson(json, sourceName = "sample.json").close()
+    }
+    assertEquals("sample.json", error.source)
+    assertEquals(path, error.path)
+    assertTrue(error.detail != "")
+}
+
+private fun rejectPattern(rule: String, field: String) {
+    reject("""{"scopeName":"s","patterns":[""" + rule + "]}", "patterns[0]." + field)
+}
+
+@Test
+private class LoadTests {
+    @Test
+    fun reportsMalformedInputBeforeAnyLineIsScanned() {
+        val bad = assertFailsWith<GrammarException> {
+            TextMateGrammar.loadJson("{", sourceName = "input").close()
+        }
+        assertEquals("input", bad.source)
+        assertTrue(bad.path != "")
+        reject("[]", "$")
+        reject("""{"scopeName":"s"}""", "patterns")
+        reject("""{"scopeName":"two names","patterns":[]}""", "scopeName")
+        reject("""{"scopeName":"s","patterns":[null]}""", "patterns[0]")
+        reject("""{"scopeName":"s","patterns":[],"repository":false}""", "repository")
+        reject("""{"scopeName":"s","patterns":[],"injections":{}}""", "injections")
+        reject(
+            """{"scopeName":"s","patterns":[{"match":"ok"}],
+          "repository":{"comment":{"begin":"/\\*","end":"("}}}""",
+            "repository.comment.end"
+        )
+    }
+
+    @Test
+    fun doesNotDiscardUnsupportedRulesOrCaptures() {
+        rejectPattern("""{"begin":"x","while":"y"}""", "while")
+        rejectPattern("""{"begin":"x","contentName":"s"}""", "end")
+        rejectPattern("""{"match":1}""", "match")
+        rejectPattern("""{"match":"x","name":"value.$1"}""", "name")
+        rejectPattern("""{"match":"x","patterns":[]}""", "patterns")
+        rejectPattern("""{"match":"x","captures":{"-1":{"name":"x"}}}""", "captures.-1")
+        rejectPattern("""{"match":"x","captures":{"0":{"patterns":[]}}}""", "captures.0.patterns")
+        rejectPattern(
+            """{"begin":"x","end":"y","applyEndPatternLast":"yes"}""",
+            "applyEndPatternLast"
+        )
+        rejectPattern("""{"patterns":[],"repository":{}}""", "repository")
+    }
+
+    @Test
+    fun rejectsDialectExtensionsAndDynamicDelimitersAtTheirSource() {
+        for (
+            pattern in [
+                """\\G""",
+                """\\A""",
+                """\\z""",
+                """\\g<1>""",
+                """\\K""",
+                "(?i)x",
+                "(?R)",
+                "(?1)",
+                "(*SKIP)",
+                "[a-z&&b]",
+                "(?<group>a)"
+            ]
+        ) {
+            rejectPattern("{\"match\":\"" + pattern + "\"}", "match")
+        }
+        rejectPattern("""{"begin":"<<(\\w+)","end":"^\\1$"}""", "end")
+        TextMateGrammar
+            .loadJson("""{"scopeName":"s","patterns":[{"match":"\\\\G","name":"literal"}]}""")
+            .use { g -> g.first("\\G").expect("0..2 s literal") }
+    }
+
+    @Test
+    fun referencesMustResolveAndExternalErrorsIdentifyTheirSource() {
+        for (key in ["#missing", "source.unknown", "$base"])
+            rejectPattern("{\"include\":\"" + key + "\"}", "include")
+        val root = """{"scopeName":"s","patterns":[{"include":"x#word"}]}"""
+        val mismatch = assertFailsWith<GrammarException> {
+            TextMateGrammar
+                .loadJson(root, mapOf(("x", """{"scopeName":"y","patterns":[]}""")))
+                .close()
+        }
+        assertEquals("x", mismatch.source)
+        assertEquals("scopeName", mismatch.path)
+        val ext =
+            """{"scopeName":"x","patterns":[], "repository":{"word":{"match":"x","name":"keyword"}}}"""
+        TextMateGrammar
+            .loadJson(root, mapOf(("x", ext)))
+            .use { g -> g.first("x").expect("0..1 s keyword") }
+    }
+
+    @Test
+    fun oneLogicalLinePerCallAndExplicitGrammarLifetime() {
+        val grammar = TextMateGrammar.loadJson("""{"scopeName":"s","patterns":[{"match":"."}]}""")
+        try {
+            assertFailsWith<IllegalArgumentException> { grammar.first("a\rb") }
+            assertFailsWith<IllegalArgumentException> { grammar.first("a\nb") }
+        } finally {
+            grammar.close()
+        }
+        grammar.close()
+        assertTrue(grammar.isClosed)
+        assertFailsWith<IllegalStateException> { grammar.first("x") }
+    }
+}
