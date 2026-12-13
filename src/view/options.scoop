@@ -4,38 +4,191 @@ import scoop.graphics.*
 import scoop.graphics.text.*
 import scoop.ui.component.ScrollbarVisibility
 
-public class CodeEditorOptions public constructor(
-    public val theme: CodeEditorTheme = lightCodeTheme(),
-    public val softWrap: Boolean = false,
-    public val tabSize: Long = 4L,
-    public val lineNumbers: Boolean = true,
-    public val text: TextStyle = textStyle {
-        families = ["Menlo", "monospace"];
-        fontSize = 14.0;
-        color = theme.foreground
-    },
-    public val background: Color = theme.background,
-    public val gutter: Color = theme.gutter,
-    public val selection: Color = theme.selection,
-    public val caret: Color = theme.caret,
-    public val insertSpaces: Boolean = false,
-    public val indentSize: Long = tabSize,
-    public val multiCursorPaste: CodeMultiCursorPaste = CodeMultiCursorPaste.Spread,
-    public val scrollbars: ScrollbarVisibility = ScrollbarVisibility.Auto,
-    public val highlightCurrentLine: Boolean = true,
-    public val highlightSelectionMatches: Boolean = true,
-    public val highlightBrackets: Boolean = true,
-    public val indentGuides: Boolean = false,
-    public val whitespace: CodeWhitespace = CodeWhitespace.None,
-    public val showControlCharacters: Boolean = false,
-    public val rulers: Array<Long> = [],
-    public val glyphMargin: Boolean = true,
-    public val foldingControls: Boolean = true
-) {
+/** Configure a new immutable view description. The receiver is invoked once. */
+public fun codeEditorOptions(
+    configure: CodeEditorOptionsBuilder.() -> Unit = {}
+): CodeEditorOptions = configureOptions(None, configure)
+
+private fun configureOptions(
+    initial: CodeEditorOptions?,
+    configure: CodeEditorOptionsBuilder.() -> Unit
+): CodeEditorOptions {
+    val builder = CodeEditorOptionsBuilder(initial)
+    builder.configure()
+    return CodeEditorOptions(builder)
+}
+
+/** Mutating a retained builder cannot change an already published configuration. */
+public class CodeEditorOptionsBuilder internal constructor(initial: CodeEditorOptions?) {
+    public var theme: CodeEditorTheme = initial?.theme ?: lightCodeTheme()
+    public var softWrap: Boolean = initial?.softWrap ?: false
+    public var tabSize: Long = initial?.tabSize ?: 4L
+    public var lineNumbers: Boolean = initial?.lineNumbers ?: true
+    public var insertSpaces: Boolean = initial?.insertSpaces ?: false
+    public var multiCursorPaste: CodeMultiCursorPaste = initial?.multiCursorPaste ?:
+        CodeMultiCursorPaste.Spread
+    public var scrollbars: ScrollbarVisibility = initial?.scrollbars ?: ScrollbarVisibility.Auto
+    public var highlightCurrentLine: Boolean = initial?.highlightCurrentLine ?: true
+    public var highlightSelectionMatches: Boolean = initial?.highlightSelectionMatches ?: true
+    public var highlightBrackets: Boolean = initial?.highlightBrackets ?: true
+    public var indentGuides: Boolean = initial?.indentGuides ?: false
+    public var whitespace: CodeWhitespace = initial?.whitespace ?: CodeWhitespace.None
+    public var showControlCharacters: Boolean = initial?.showControlCharacters ?: false
+    public var rulers: Array<Long> = initial?.rulers ?: []
+    public var glyphMargin: Boolean = initial?.glyphMargin ?: true
+    public var foldingControls: Boolean = initial?.foldingControls ?: true
+
+    internal var indentOverride: Long? = initial?.indentOverride ?: None
+    /** Follows tabSize until explicitly assigned. */
+    public var indentSize: Long
+        get() = indentOverride ?: tabSize
+        set(value) {
+            indentOverride = Some(value)
+        }
+    public fun inheritTabSize() {
+        indentOverride = None
+    }
+
+    internal var backgroundOverride: Color? = initial?.backgroundOverride ?: None
+    public var background: Color
+        get() = backgroundOverride ?: theme.background
+        set(value) {
+            backgroundOverride = Some(value)
+        }
+    internal var gutterOverride: Color? = initial?.gutterOverride ?: None
+    public var gutter: Color
+        get() = gutterOverride ?: theme.gutter
+        set(value) {
+            gutterOverride = Some(value)
+        }
+    internal var selectionOverride: Color? = initial?.selectionOverride ?: None
+    public var selection: Color
+        get() = selectionOverride ?: theme.selection
+        set(value) {
+            selectionOverride = Some(value)
+        }
+    internal var caretOverride: Color? = initial?.caretOverride ?: None
+    public var caret: Color
+        get() = caretOverride ?: theme.caret
+        set(value) {
+            caretOverride = Some(value)
+        }
+
+    private var font = initial?.text ?:
+        textStyle {
+            families = ["Menlo", "monospace"]
+            fontSize = 14.0
+        }
+    internal var inheritForeground: Boolean = initial?.inheritForeground ?: true
+    /** Assign a complete style to fix all its fields, including its foreground. */
+    public var text: TextStyle
+        get() {
+            if (!inheritForeground || font.color == theme.foreground) return font
+            val ink = theme.foreground
+            return font.copy { color = ink }
+        }
+        set(value) {
+            font = value
+            inheritForeground = false
+        }
+
+    /** Repeated blocks refine the previous text style. Font-only changes keep theme colors. */
+    public fun text(configure: TextStyleBuilder.() -> Unit) {
+        val before = text
+        val next = before.copy(configure)
+        if (next.color != before.color) inheritForeground = false
+        font = next
+    }
+
+    public fun inheritThemeColors() {
+        inheritForeground = true
+        backgroundOverride = None
+        gutterOverride = None
+        selectionOverride = None
+        caretOverride = None
+    }
+}
+
+/** Immutable editor options. Use codeEditorOptions to start with defaults. */
+public class CodeEditorOptions internal constructor(b: CodeEditorOptionsBuilder) {
+    public val theme: CodeEditorTheme = b.theme
+    public val text: TextStyle = b.text
+    internal val inheritForeground = b.inheritForeground
+    internal val indentOverride = b.indentOverride
+    public val indentSize: Long = b.indentSize
+    internal val backgroundOverride = b.backgroundOverride
+    public val background: Color = b.background
+    internal val gutterOverride = b.gutterOverride
+    public val gutter: Color = b.gutter
+    internal val selectionOverride = b.selectionOverride
+    public val selection: Color = b.selection
+    internal val caretOverride = b.caretOverride
+    public val caret: Color = b.caret
+    public val softWrap: Boolean = b.softWrap
+    public val tabSize: Long = b.tabSize
+    public val lineNumbers: Boolean = b.lineNumbers
+    public val insertSpaces: Boolean = b.insertSpaces
+    public val multiCursorPaste: CodeMultiCursorPaste = b.multiCursorPaste
+    public val scrollbars: ScrollbarVisibility = b.scrollbars
+    public val highlightCurrentLine: Boolean = b.highlightCurrentLine
+    public val highlightSelectionMatches: Boolean = b.highlightSelectionMatches
+    public val highlightBrackets: Boolean = b.highlightBrackets
+    public val indentGuides: Boolean = b.indentGuides
+    public val whitespace: CodeWhitespace = b.whitespace
+    public val showControlCharacters: Boolean = b.showControlCharacters
+    public val rulers: Array<Long> = b.rulers
+    public val glyphMargin: Boolean = b.glyphMargin
+    public val foldingControls: Boolean = b.foldingControls
+
     init {
         for (column in rulers)
             if (column <= 0L) throw IllegalArgumentException(Some("ruler column must be positive"))
         if (tabSize <= 0L || indentSize <= 0L)
             throw IllegalArgumentException(Some("tab and indent sizes must be positive"))
+    }
+
+    /** Derive options without losing explicit overrides or inherited defaults. */
+    public fun copy(configure: CodeEditorOptionsBuilder.() -> Unit = {}): CodeEditorOptions =
+        configureOptions(Some(this), configure)
+
+    internal fun sameLayout(other: CodeEditorOptions): Boolean {
+        if (this === other) return true
+        if (theme !== other.theme || text !== other.text || gutter != other.gutter) return false
+        if (softWrap !=
+            other.softWrap ||
+            tabSize !=
+            other.tabSize ||
+            lineNumbers !=
+            other.lineNumbers
+        )
+            return false
+        if (glyphMargin != other.glyphMargin || foldingControls != other.foldingControls)
+            return false
+        if ((rulers.size == 0L) != (other.rulers.size == 0L)) return false
+        return scrollbars ==
+            other.scrollbars &&
+            showControlCharacters ==
+            other.showControlCharacters
+    }
+
+    internal fun samePaint(other: CodeEditorOptions): Boolean {
+        if (background != other.background || caret != other.caret || selection != other.selection)
+            return false
+        if (highlightBrackets !=
+            other.highlightBrackets ||
+            highlightCurrentLine !=
+            other.highlightCurrentLine
+        )
+            return false
+        if (highlightSelectionMatches !=
+            other.highlightSelectionMatches ||
+            indentGuides !=
+            other.indentGuides
+        )
+            return false
+        if (whitespace != other.whitespace || rulers.size != other.rulers.size) return false
+        for (i in 0L..<rulers.size)
+            if (rulers[i] != other.rulers[i]) return false
+        return true
     }
 }

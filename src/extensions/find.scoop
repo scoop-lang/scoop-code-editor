@@ -1,16 +1,15 @@
 package scoop.ui.editor
 
-import scoop.graphics.Color
 import scoop.regex.RegexSyntaxException
 import scoop.ui.*
 import scoop.window.*
 
 /** Search results and the panel are local to one editor view. */
-public class CodeFind public constructor(
-    public val editor: CodeEditorState,
-    initialQuery: String = ""
-) : Closeable {
+public class CodeFind internal constructor(public val editor: CodeEditorState) {
+    private var ranges: Array<Utf8Range>? = None
     private val highlights = editor.decorations()
+    private val current = editor.decorations()
+    private var marked = false
     private val lifetime = ArrayList<Closeable>()
     private var panel: Closeable? = None
     private var region: Array<Utf8Range>? = None
@@ -18,7 +17,7 @@ public class CodeFind public constructor(
     private var cached: Array<SearchHit> = []
     private var revision = -1L
     private var closed = false
-    private var pattern = initialQuery
+    private var pattern = ""
     private var settings = CodeFindOptions()
     internal val displayRevision = state(0L)
     public var replacement = ""
@@ -28,7 +27,16 @@ public class CodeFind public constructor(
     public val matches: Array<Utf8Range>
         get() {
             val hits = results()
-            return Array<Utf8Range>(hits.size) { i -> hits[i].range }
+            val known = ranges
+            when (known) {
+                case Some(val previous) -> return previous
+
+                case None -> {
+                    val result = Array<Utf8Range>(hits.size) { i -> hits[i].range }
+                    ranges = Some(result)
+                    return result
+                }
+            }
         }
     public val matchCount: Long get() = results().size
     public val currentMatch: Long
@@ -56,8 +64,6 @@ public class CodeFind public constructor(
         }
 
     init {
-        if (editor.closed || editor.activeFind?.query != None)
-            throw IllegalStateException(Some("a view can own one live search"))
         editor.activeFind = Some(this)
         lifetime
             .add(
@@ -65,7 +71,16 @@ public class CodeFind public constructor(
                     .document
                     .onChange { _ -> if (!suspended && !hasCurrentResults) refresh() }
             )
-        lifetime.add(editor.onSelectionChange { _ -> if (!suspended) displayRevision.value += 1L })
+        lifetime
+            .add(
+                editor
+                    .onSelectionChange { _ ->
+                        if (!suspended) {
+                            markCurrent()
+                            displayRevision.value += 1L
+                        }
+                    }
+            )
         refresh()
     }
 
@@ -85,7 +100,10 @@ public class CodeFind public constructor(
 
     // An earlier document listener can read results before our own change notification.
     internal fun mapScope(mapping: CodeEditMap) {
-        if (suspended && cached.size > 0L) cached = []
+        if (suspended && cached.size > 0L) {
+            cached = []
+            ranges = None
+        }
         val scopes = region ?: return
         region = Some(mapping.mapSearchRegions(scopes))
     }
@@ -96,10 +114,10 @@ public class CodeFind public constructor(
     }
 
     private fun refresh() {
+        ranges = None
         problem = None
         if (pattern.byteLength == 0L) {
             revision = editor.document.version
-            if (!suspended && cached.size > 0L) highlights.clear()
             cached = []
         } else {
             val snap = editor.document.snapshot()
@@ -110,17 +128,32 @@ public class CodeFind public constructor(
                 []
             }
             revision = snap.version
-            if (!suspended) {
-                val style = CodeDecorationStyle(background = Some(Color(0.99, 0.78, 0.25, 0.55)))
-                highlights
-                    .set(
-                        Array<CodeDecoration>(cached.size) { i ->
-                            CodeDecoration(cached[i].range, style)
-                        }
-                    )
-            }
         }
-        if (!suspended) displayRevision.value += 1L
+        editor.menuRevision.value += 1L
+        if (!suspended) {
+            themeChanged()
+            displayRevision.value += 1L
+        }
+    }
+
+    internal fun themeChanged() {
+        if (closed || suspended || !hasCurrentResults) return
+        val style = CodeDecorationStyle(background = Some(editor.options.theme.findMatch))
+        highlights
+            .set(Array<CodeDecoration>(cached.size) { i -> CodeDecoration(cached[i].range, style) })
+        markCurrent()
+    }
+
+    private fun markCurrent() {
+        val index = cached.indexOfMatch(editor.selections.primary.range)
+        if (index < 0L) {
+            if (marked) current.clear()
+            marked = false
+            return
+        }
+        val style = CodeDecorationStyle(background = Some(editor.options.theme.currentFindMatch))
+        current.set([CodeDecoration(cached[index].range, style)])
+        marked = true
     }
 
     public fun next(addSelection: Boolean = false): Boolean = editor
@@ -140,9 +173,9 @@ public class CodeFind public constructor(
         val hit = hits[index]
         return editor
             .executeEdits(
-                revision, [CodeEdit(hit.range, hit.expandReplacement(replacement, settings.regex))],
-                Some({ map -> CodeSelections([CodeSelection.caret(map.insertedRange(0L).end)]) })
-            )
+                revision,
+                [CodeEdit(hit.range, hit.expandReplacement(replacement, settings.regex))]
+            ) { map -> CodeSelections([CodeSelection.caret(map.rangeForInput(0L).end)]) }
     }
 
     public fun replaceAll(): CodeEditResult {
@@ -172,11 +205,13 @@ public class CodeFind public constructor(
         panel = Some(editor.addOverlayWidget(CodeEditorCorner.TopRight, findPanel(this)))
     }
     public fun closePanel() {
-        val current = panel ?: return
-        current.close()
+        val overlay = panel ?: return
+        overlay.close()
         panel = None
         suspended = true
         highlights.clear()
+        current.clear()
+        marked = false
         when (editor.mounted) {
             case Some(val view) -> {
                 editor.focusAfterLayout = true;
@@ -186,7 +221,7 @@ public class CodeFind public constructor(
             case None -> {}
         }
     }
-    public override fun close() {
+    internal fun close() {
         if (closed) return
         closed = true
         panel?.close()
@@ -195,6 +230,8 @@ public class CodeFind public constructor(
             handle.close()
         lifetime.clear()
         highlights.close()
+        current.close()
+        ranges = None
         cached = []
         editor.activeFind = None
     }

@@ -121,7 +121,7 @@ private class DiagnosticWindow(
                             case 2 -> {
                                 assertEquals(0L, editor.visibleDiagnostics().size)
                                 assertEquals(0L, frame.placedWidgets.size)
-                                editor.options = CodeEditorOptions(theme = highContrastCodeTheme())
+                                editor.updateOptions { theme = highContrastCodeTheme() }
                                 editor.nextDiagnostic()
                             }
 

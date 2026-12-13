@@ -55,7 +55,8 @@ private class CodeExtensionTests {
         val doc = CodeDocument(start + "abababa-ababa")
         val left = CodeEditorState(doc)
         val right = CodeEditorState(doc)
-        val f = CodeFind(left, "ababa")
+        val f = left.find
+        f.query = "ababa"
         assertEquals(2L, f.matches.size)
         assertEquals(Utf8Range(4094L, 4099L), f.matches[0L])
         assertEquals(Utf8Range(4102L, 4107L), f.matches[1L])
@@ -84,7 +85,6 @@ private class CodeExtensionTests {
         assertEquals(CodeEditResult.ReadOnly, f.replaceAll())
         f.query = ""
         assertEquals(0L, f.matches.size)
-        f.close()
         assertFalse(left.runAction("find.next"))
     }
 

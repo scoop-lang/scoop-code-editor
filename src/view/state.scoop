@@ -12,6 +12,10 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
     internal val selectionEvents = EditorSignal<CodeSelections>()
     private val closeEvents = EditorSignal<Unit>()
     internal var closed = false
+    public val isClosed: Boolean get() = closed
+    internal fun requireOpen() {
+        if (closed) throw IllegalStateException(Some("editor is closed"))
+    }
     private var current = CodeSelections([CodeSelection.caret(0L)])
     public val selections: CodeSelections get() = current
     internal val diagnosticView = DiagnosticView(this)
@@ -26,7 +30,12 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
     internal var menuStatus = -1
     internal var activeFind: CodeFind? = None
     internal var occurrences: OccurrenceSearch? = None
-    public val find: CodeFind get() = activeFind ?: CodeFind(this)
+    /** The view owns its search session. Closing the panel only hides its UI. */
+    public val find: CodeFind
+        get() {
+            requireOpen()
+            return activeFind ?: CodeFind(this)
+        }
     internal val lensStore = LensStore(this)
     public fun codeLenses(): CodeLenses = lensStore.create()
     internal val widgets = ArrayList<EditorWidget>()
@@ -35,20 +44,32 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
     internal val decorationStore = DecorationStore(document) { update ->
         mounted?.decorationChanged(update)
     }
-    public fun decorations(): CodeDecorations = decorationStore.create()
+    public fun decorations(): CodeDecorations {
+        requireOpen()
+        return decorationStore.create()
+    }
     internal var mounted: EditorInk? = None
     internal var reveal: RevealRequest? = None
     internal val viewportEvents = EditorSignal<Array<Utf8Range>>()
     public val scroll = ScrollState()
-    private var settings = CodeEditorOptions()
+    private var settings = codeEditorOptions()
     private var locked = false
     public var tabMovesFocus: Boolean = false
     public var options: CodeEditorOptions
         get() = settings
         set(value) {
-            settings = value;
-            mounted?.settingsChanged()
+            val old = settings
+            if (old === value) return
+            settings = value
+            if (old.theme !== value.theme) activeFind?.themeChanged()
+            if (!old.sameLayout(value))
+                mounted?.settingsChanged()
+            else if (!old.samePaint(value)) mounted?.scope?.requestFrame()
         }
+
+    public fun updateOptions(configure: CodeEditorOptionsBuilder.() -> Unit) {
+        options = options.copy(configure)
+    }
     public var readOnly: Boolean
         get() = locked
         set(value) {
@@ -58,8 +79,10 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
             }
         }
 
-    public fun onViewportChange(listener: (Array<Utf8Range>) -> Unit): Closeable = viewportEvents
-        .listen(listener)
+    public fun onViewportChange(listener: (Array<Utf8Range>) -> Unit): Closeable {
+        requireOpen()
+        return viewportEvents.listen(listener)
+    }
     public fun visibleRanges(): Array<Utf8Range> {
         val ink = mounted ?: return [];
         return ink.currentFrame()?.visible() ?: []
@@ -140,12 +163,14 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
         ) { e -> e.lensStore.focusVisible() }
     }
 
-    public fun onSelectionChange(listener: (CodeSelections) -> Unit): Closeable = selectionEvents
-        .listen(listener)
+    public fun onSelectionChange(listener: (CodeSelections) -> Unit): Closeable {
+        requireOpen()
+        return selectionEvents.listen(listener)
+    }
 
     /** Release view-owned work when this view closes, independently of the document. */
     public fun onClose(listener: () -> Unit): Closeable {
-        if (closed) throw IllegalStateException(Some("editor is closed"))
+        requireOpen()
         return closeEvents.listen { _ -> listener() }
     }
 
@@ -167,15 +192,24 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
         occurrences = search
         if (sameSelections(current, next)) return false
         current = next
+        menuRevision.value += 1L
         return true
     }
 
     public fun executeEdits(
         expectedVersion: Long,
         edits: List<CodeEdit>,
-        selectAfter: ((CodeEditMap) -> CodeSelections)? = None,
         kind: CodeEditKind = CodeEditKind.Command
-    ): CodeEditResult = document.transact(Some(this), expectedVersion, edits, selectAfter, kind)
+    ): CodeEditResult = document.transact(Some(this), expectedVersion, edits, None, kind)
+
+    /** Calculate selections before publication. An exception aborts the edit and propagates. */
+    public fun executeEdits(
+        expectedVersion: Long,
+        edits: List<CodeEdit>,
+        kind: CodeEditKind = CodeEditKind.Command,
+        selectAfter: (CodeEditContext) -> CodeSelections
+    ): CodeEditResult = document
+        .transact(Some(this), expectedVersion, edits, Some(selectAfter), kind)
 
     public val canUndo: Boolean get() = !closed && !readOnly && document.history.undo.size > 0L
     public val canRedo: Boolean get() = !closed && !readOnly && document.history.redo.size > 0L

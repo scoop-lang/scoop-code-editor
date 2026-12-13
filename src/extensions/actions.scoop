@@ -36,8 +36,8 @@ public fun CodeEditorState.addAction(
     enabled: (CodeEditorState) -> Boolean = { _ -> true },
     run: (CodeEditorState) -> Unit
 ): Closeable {
-    if (closed || id.byteLength == 0L)
-        throw IllegalArgumentException(Some("invalid action or closed editor"))
+    requireOpen()
+    if (id.byteLength == 0L) throw IllegalArgumentException(Some("invalid action id"))
     for (entry in actions)
         if (entry.id == id) throw IllegalArgumentException(Some("duplicate editor action id"))
     checkShortcut(id, shortcut)
@@ -103,6 +103,7 @@ private fun CodeEditorState.invoke(action: EditorAction): Boolean {
     return true
 }
 
+/** True means the enabled action was dispatched. Typed commands report their edit result. */
 public fun CodeEditorState.runAction(id: String): Boolean {
     for (a in actions)
         if (a.id == id) return invoke(a)

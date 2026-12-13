@@ -111,21 +111,12 @@ public fun CodeEditorState.pasteContent(
     val edits = Array<CodeEdit>(before.values.size) { i ->
         CodeEdit(before.values[i].range, if (spread) pieces[i] else full)
     }
-    return executeEdits(
-        document.version,
-        edits,
-        Some(
-            { map ->
-                CodeSelections(
-                    Array<CodeSelection>(edits.size) { i ->
-                        CodeSelection.caret(map.insertedRange(i).end)
-                    },
-                    before.primaryIndex
-                )
-            }
-        ),
-        CodeEditKind.Paste
-    )
+    return executeEdits(document.version, edits, CodeEditKind.Paste) { map ->
+        CodeSelections(
+            Array<CodeSelection>(edits.size) { i -> CodeSelection.caret(map.rangeForInput(i).end) },
+            before.primaryIndex
+        )
+    }
 }
 
 internal fun EditorInk.copyToSystem(cut: Boolean) {

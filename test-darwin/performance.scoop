@@ -348,7 +348,8 @@ private class PerformanceWindow(val run: EditorMeasurements, val editor: CodeEdi
 
             case 6 -> {
                 run.report("visible-selection-to-frame", stamp)
-                val search = CodeFind(editor, "XY")
+                val search = editor.find
+                search.query = "XY"
                 find = Some(search)
                 assertEquals(100L, search.matches.size)
                 search.replacement = "ZZ"
@@ -375,7 +376,7 @@ private class PerformanceWindow(val run: EditorMeasurements, val editor: CodeEdi
                 val full = ink.input.state.surroundingText.byteLength
                 run.report("ime-select-all-context", select, full)
                 assertEquals(doc.byteLength, full)
-                find!!.close()
+                find!!.query = ""
                 finished = true
                 app.requestExit()
             }

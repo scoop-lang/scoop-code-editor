@@ -1,7 +1,6 @@
 package scoop.examples.review
 
 import scoop.graphics.Paint
-import scoop.graphics.text.textStyle
 import scoop.ui.*
 import scoop.ui.component.*
 import scoop.ui.editor.*
@@ -36,15 +35,14 @@ internal class SyncReview : Closeable {
     )
     val merge = CodeMergeState(planCodeMerge(base, ours, theirs), language, "Local", "Incoming")
     init {
-        val options = CodeEditorOptions(
-            text = textStyle {
+        val options = codeEditorOptions {
+            text {
                 fontSize = 16.0
                 families = ["Menlo", "Cascadia Mono", "DejaVu Sans Mono", "monospace"]
                 lineHeight = Some(1.45)
-                color = lightCodeTheme().foreground
-            },
+            }
             softWrap = true
-        )
+        }
         comparison.options = options
         merge.inputs.options = options
         merge.resultEditor.options = options

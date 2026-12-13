@@ -77,7 +77,7 @@ private class WidgetWindowProbe {
     fun event(host: UiHost, app: ActiveApplication, event: ApplicationEvent) {
         when (event) {
             case Resumed -> {
-                editor.options = CodeEditorOptions(softWrap = true)
+                editor.updateOptions { softWrap = true }
                 val style = editor.decorations()
                 style
                     .set(
@@ -284,7 +284,8 @@ private class WidgetWindowProbe {
                         }"
                     )
                 )
-                val selected = CodeFind(editor, "second")
+                val selected = editor.find
+                selected.query = "second"
                 panel = Some(selected)
                 editor.requestFocus()
                 assertTrue(editor.runAction("find.open"))
@@ -299,7 +300,6 @@ private class WidgetWindowProbe {
             }
 
             case 7 -> {
-                panel!!.close()
                 finished = true;
                 app.requestExit()
             }

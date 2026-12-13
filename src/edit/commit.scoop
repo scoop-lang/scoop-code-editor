@@ -4,7 +4,7 @@ internal fun CodeDocument.transact(
     owner: CodeEditorState?,
     expected: Long,
     edits: List<CodeEdit>,
-    selectAfter: ((CodeEditMap) -> CodeSelections)?,
+    selectAfter: ((CodeEditContext) -> CodeSelections)?,
     kind: CodeEditKind,
     input: Array<InputReplacement>? = None,
     decision: MergeDecision? = None
@@ -20,11 +20,7 @@ internal fun CodeDocument.transact(
         var after: CodeSelections? = None
         when (selectAfter) {
             case Some(val compute) -> {
-                val selected = try {
-                    compute(plan.mapping)
-                } catch (_: Exception) {
-                    return CodeEditResult.Invalid
-                }
+                val selected = compute(CodeEditContext(plan.mapping, plan.inserted))
                 val checked = normalizedSelections(plan.root, selected) ?:
                     return CodeEditResult.Invalid
                 after = Some(checked)
@@ -55,7 +51,7 @@ internal fun CodeDocument.transact(
             }
             return CodeEditResult.Unchanged
         }
-        val pairs = insertedPairs(input, plan.mapping)
+        val pairs = insertedPairs(input, plan.inserted)
         history
             .record(
                 HistoryItem(
@@ -64,11 +60,12 @@ internal fun CodeDocument.transact(
                     before,
                     after,
                     kind,
+                    version + 1L,
                     pairs,
                     resolutions
                 )
             )
-        commitPlan(plan, kind, owner, after, input, pairs, resolutions)
+        commitPlan(plan, CodeEditOrigin.Edit(kind), owner, after, input, pairs, resolutions)
         return CodeEditResult.Applied
     } finally {
         busy = false
@@ -97,10 +94,10 @@ internal fun CodeDocument.replay(state: CodeEditorState, redo: Boolean): CodeEdi
         }
         commitPlan(
             plan,
-            if (redo) CodeEditKind.Redo else CodeEditKind.Undo,
+            if (redo) CodeEditOrigin.Redo else CodeEditOrigin.Undo,
             Some(state),
             restore,
-            pairs = pairs, resolutions = entry.resolutions, undo = !redo
+            pairs = pairs, resolutions = entry.resolutions
         )
         return CodeEditResult.Applied
     } finally {
@@ -110,14 +107,14 @@ internal fun CodeDocument.replay(state: CodeEditorState, redo: Boolean): CodeEdi
 
 private fun CodeDocument.commitPlan(
     plan: EditPlan,
-    kind: CodeEditKind,
+    origin: CodeEditOrigin,
     owner: CodeEditorState?,
     explicit: CodeSelections?,
     input: Array<InputReplacement>? = None,
     pairs: Array<InsertedPair>? = None,
-    resolutions: Array<MergeStep>? = None,
-    undo: Boolean = false
+    resolutions: Array<MergeStep>? = None
 ) {
+    val undo = origin == CodeEditOrigin.Undo
     if (plan.mapping.changes.size == 0L) {
         merge?.install(resolutions, undo)
         for (view in views)
@@ -151,7 +148,7 @@ private fun CodeDocument.commitPlan(
         if (view.install(next)) changed.add(view)
     }
     merge?.install(resolutions, undo)
-    val event = CodeDocumentChange(oldVersion, version, plan.mapping, kind)
+    val event = CodeDocumentChange(oldVersion, version, plan.mapping, origin)
     var failure = events.deliver(event)
     for (view in changed) {
         if (!view.closed) failure = view.selectionEvents.deliver(view.selections, failure)

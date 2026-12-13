@@ -61,13 +61,21 @@ public class CodeDiffState public constructor(
             expanded.clear()
             invalidate()
         }
-    private var settings = CodeEditorOptions()
+    private var settings = codeEditorOptions()
     public var options: CodeEditorOptions
         get() = settings
         set(value) {
-            settings = value;
-            invalidate()
+            val old = settings
+            if (old === value) return
+            settings = value
+            if (!old.sameLayout(value))
+                invalidate()
+            else if (!old.samePaint(value)) mounted?.scope?.requestFrame()
         }
+
+    public fun updateOptions(configure: CodeEditorOptionsBuilder.() -> Unit) {
+        options = options.copy(configure)
+    }
 
     internal fun source(which: CodeDiffSide): CodeDocument = if (which == CodeDiffSide.Original)
         original

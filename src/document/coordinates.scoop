@@ -2,6 +2,7 @@ package scoop.ui.editor
 
 import scoop.window.Utf8Range
 
+/** Zero-based logical line and UTF-8 byte column. */
 public struct CodePosition(val line: Long, val column: Long)
 
 internal fun treeByte(root: PieceNode?, offset: Long): Byte {
@@ -116,5 +117,25 @@ internal fun treeOffset(root: PieceNode?, position: CodePosition): Long {
     val offset = range.start + position.column
     if (!scalarBoundary(root, offset))
         throw IllegalArgumentException(Some("column splits UTF-8 scalar"))
+    return offset
+}
+
+internal fun scalarBytes(ch: Char): Long {
+    val cp = ch.code
+    return if (cp < 128) 1L else if (cp < 2048) 2L else if (cp < 65536) 3L else 4L
+}
+
+internal fun treeScalarOffset(root: PieceNode?, line: Long, column: Long): Long {
+    if (column < 0L) throw IllegalArgumentException(Some("negative scalar column"))
+    val row = treeLineRange(root, line, false)
+    if (column == 0L) return row.start
+    if (column >= row.end - row.start) return row.end
+    var offset = row.start
+    var index = 0L
+    for (ch in treeRead(root, row)) {
+        if (index == column) break
+        offset += scalarBytes(ch)
+        index += 1L
+    }
     return offset
 }

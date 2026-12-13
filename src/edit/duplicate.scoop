@@ -70,21 +70,15 @@ public fun CodeEditorState.duplicateSelection(): CodeEditResult {
         }
         edits.add(CodeEdit(Utf8Range(at, at), text.toString()))
     }
-    return executeEdits(
-        document.version,
-        edits,
-        Some(
-            { map ->
-                CodeSelections(
-                    Array<CodeSelection>(before.values.size) { k ->
-                        val at = map.insertedRange(indices[k]).start
-                        val pos = offsets[k]
-                        CodeSelection
-                            .offsets(at + pos.anchor.byteOffset, at + pos.cursor.byteOffset)
-                    },
-                    before.primaryIndex
-                )
-            }
+    return executeEdits(document.version, edits) { map ->
+        CodeSelections(
+            Array<CodeSelection>(before.values.size) { k ->
+                val at = map.rangeForInput(indices[k]).start
+                val pos = offsets[k]
+                CodeSelection
+                    .offsets(at + pos.anchor.byteOffset, at + pos.cursor.byteOffset)
+            },
+            before.primaryIndex
         )
-    )
+    }
 }

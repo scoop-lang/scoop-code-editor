@@ -29,8 +29,9 @@ internal fun CodeEditorState.attachWidget(
     view: View,
     lenses: Array<LensEntry> = []
 ): EditorWidget {
-    if (closed || !scalarBoundary(document.root, offset))
-        throw IllegalArgumentException(Some("invalid widget anchor or closed editor"))
+    requireOpen()
+    if (!scalarBoundary(document.root, offset))
+        throw IllegalArgumentException(Some("invalid widget anchor"))
     widgetId += 1L
     val widget = EditorWidget(kind, offset, view, widgetId, lenses)
     widgets.add(widget)

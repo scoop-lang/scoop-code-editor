@@ -64,8 +64,8 @@ internal class PaletteReader : Closeable {
             val name = match.groups[1L]!!
             val hex = match.groups[2L]!!
             // Regex ranges count scalars. The public editor API takes UTF-8 byte offsets.
-            val nameStart = row.start + source.substring(0L, name.range.start).byteLength
-            val hexStart = row.start + source.substring(0L, hex.range.start).byteLength
+            val nameStart = snapshot.offsetAtScalar(i, name.range.start)
+            val hexStart = snapshot.offsetAtScalar(i, hex.range.start)
             entries
                 .add(
                     PaletteEntry(

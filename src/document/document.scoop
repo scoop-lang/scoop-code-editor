@@ -56,6 +56,8 @@ public class CodeSnapshot internal constructor(
     )
     public fun positionAt(offset: Long): CodePosition = treePosition(root, offset)
     public fun offsetAt(position: CodePosition): Long = treeOffset(root, position)
+    /** Zero-based line and Unicode scalar column. A column beyond the line clamps to its end. */
+    public fun offsetAtScalar(line: Long, column: Long): Long = treeScalarOffset(root, line, column)
 
     public fun forEachChunk(visit: (String) -> Unit) = forEachChunk(
         Utf8Range(0L, byteLength),
@@ -74,11 +76,15 @@ public class CodeSnapshot internal constructor(
 }
 
 public class CodeDocument public constructor(text: String = "", language: CodeLanguage? = None) {
-    internal var languageRevision = 0L
+    private val languageEvents = EditorSignal<CodeLanguage?>()
+    private var languageEpoch = 0L
+    public val languageRevision: Long get() = languageEpoch
+    public fun onLanguageChange(listener: (CodeLanguage?) -> Unit): Closeable = languageEvents
+        .listen(listener)
     public var language: CodeLanguage? = language
         set(value) {
             field = value
-            languageRevision += 1L
+            languageEpoch += 1L
             tokenCache.clear()
             for (view in views) {
                 view.occurrences = None
@@ -86,6 +92,7 @@ public class CodeDocument public constructor(text: String = "", language: CodeLa
                 view.menuRevision.value += 1L
                 view.mounted?.decorationChanged(DecorationUpdate.Metrics)
             }
+            languageEvents.emit(value)
         }
     internal val decorationStore = DecorationStore(this) { update ->
         for (view in views)
@@ -97,6 +104,15 @@ public class CodeDocument public constructor(text: String = "", language: CodeLa
     internal val providedFolds = ArrayList<FoldAnchor>()
     internal val views = ArrayList<CodeEditorState>()
     internal val history = EditHistory()
+    /** Compares text history with the last save point, including across undo and redo. */
+    public val isModified: Boolean get() = history.isModified
+    public fun markSaved() = history.markSaved()
+    public fun clearHistory() {
+        if (busy) throw IllegalStateException(Some("cannot clear history during an edit"))
+        history.clear()
+        for (view in views)
+            view.refreshMenuStatus()
+    }
     internal var merge: CodeMergeState? = None
     internal val events = EditorSignal<CodeDocumentChange>()
     internal var busy = false
@@ -133,6 +149,8 @@ public class CodeDocument public constructor(text: String = "", language: CodeLa
     )
     public fun positionAt(offset: Long): CodePosition = treePosition(root, offset)
     public fun offsetAt(position: CodePosition): Long = treeOffset(root, position)
+    /** Zero-based line and Unicode scalar column. A column beyond the line clamps to its end. */
+    public fun offsetAtScalar(line: Long, column: Long): Long = treeScalarOffset(root, line, column)
 
     public fun snapshot(): CodeSnapshot {
         writer.seal()

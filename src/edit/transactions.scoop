@@ -4,7 +4,11 @@ import scoop.collections.*
 import scoop.comparisons.comparatorOf
 import scoop.window.Utf8Range
 
-internal class EditPlan(val root: PieceNode?, val mapping: CodeEditMap)
+internal class EditPlan(
+    val root: PieceNode?,
+    val mapping: CodeEditMap,
+    val inserted: Array<Utf8Range> = []
+)
 
 internal fun prepareEdits(doc: CodeDocument, edits: List<CodeEdit>): EditPlan? {
     val order = ArrayList<Long>()
@@ -45,7 +49,7 @@ internal fun prepareEdits(doc: CodeDocument, edits: List<CodeEdit>): EditPlan? {
         delta += size - (old.end - old.start)
     }
     return Some(
-        EditPlan(concatPieces(assembled, rest), CodeEditMap(changed.toArray(), ranges.toArray()))
+        EditPlan(concatPieces(assembled, rest), CodeEditMap(changed.toArray()), ranges.toArray())
     )
 }
 
@@ -53,7 +57,6 @@ internal fun historyPlan(root: PieceNode?, changes: Array<CodeChange>): EditPlan
     var rest = root
     var assembled: PieceNode? = None
     var consumed = 0L
-    val results = ArrayList<Utf8Range>()
     for (change in changes) {
         val old = change.oldRange
         val from = splitPieces(rest, old.start - consumed)
@@ -61,7 +64,6 @@ internal fun historyPlan(root: PieceNode?, changes: Array<CodeChange>): EditPlan
         assembled = concatPieces(concatPieces(assembled, from.before), change.added)
         rest = to.after
         consumed = old.end
-        results.add(change.newRange)
     }
-    return EditPlan(concatPieces(assembled, rest), CodeEditMap(changes, results.toArray()))
+    return EditPlan(concatPieces(assembled, rest), CodeEditMap(changes))
 }

@@ -81,21 +81,12 @@ internal fun CodeEditorState.replaceEach(
     val edits = Array<CodeEdit>(before.values.size) { i ->
         CodeEdit(before.values[i].range, text(before.values[i]))
     }
-    return executeEdits(
-        document.version,
-        edits,
-        Some(
-            { map ->
-                CodeSelections(
-                    Array<CodeSelection>(edits.size) { i ->
-                        CodeSelection.caret(map.insertedRange(i).end)
-                    },
-                    before.primaryIndex
-                )
-            }
-        ),
-        kind
-    )
+    return executeEdits(document.version, edits, kind) { map ->
+        CodeSelections(
+            Array<CodeSelection>(edits.size) { i -> CodeSelection.caret(map.rangeForInput(i).end) },
+            before.primaryIndex
+        )
+    }
 }
 
 public fun CodeEditorState.replaceSelections(
@@ -152,7 +143,6 @@ public fun CodeEditorState.deleteGrapheme(forward: Boolean): CodeEditResult {
     return executeEdits(
         document.version,
         edits,
-        None,
         if (forward) CodeEditKind.DeleteForward else CodeEditKind.Backspace
     )
 }

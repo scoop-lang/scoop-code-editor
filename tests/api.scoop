@@ -1,0 +1,288 @@
+package scoop.ui.editor
+
+import scoop.graphics.Color
+import scoop.graphics.text.textStyle
+import scoop.test.*
+import scoop.window.Utf8Range
+
+@Test
+private class EditorApiTests {
+    @Test
+    fun builderIsSealedAndCopiesPreserveOverridesAndInheritance() {
+        val calls = ArrayList<CodeEditorOptionsBuilder>()
+        val palette = darkCodeTheme()
+        val base = codeEditorOptions {
+            calls.add(this)
+            theme = palette
+            tabSize = 2L
+            caret = Color.Black
+            rulers = [72L, 80L]
+            text { fontSize = 19.0 }
+            text { families = ["monospace"] }
+        }
+        assertEquals(1L, calls.size)
+        calls[0L].tabSize = 14L
+        calls[0L].rulers = []
+        assertEquals(2L, base.indentSize)
+        assertEquals(2L, base.rulers.size)
+        assertEquals(palette.foreground, base.text.color)
+        val contrast = highContrastCodeTheme()
+        val copy = base
+            .copy {
+                theme = contrast
+                tabSize = 8L
+                softWrap = true
+            }
+        assertFalse(base.softWrap)
+        assertTrue(copy.softWrap)
+        assertEquals(8L, copy.indentSize)
+        assertEquals(contrast.background, copy.background)
+        assertEquals(contrast.foreground, copy.text.color)
+        assertEquals(Color.Black, copy.caret)
+        assertEquals(19.0, copy.text.fontSize)
+        assertEquals("monospace", copy.text.families[0L])
+        assertEquals(80L, copy.rulers[1L])
+        val explicit = copy
+            .copy {
+                text = textStyle { color = Color.Black }
+                indentSize = 3L
+                background = Color.White
+            }
+            .copy { theme = palette }
+        assertEquals(Color.Black, explicit.text.color)
+        assertEquals(Color.White, explicit.background)
+        assertEquals(3L, explicit.indentSize)
+        val restored = explicit
+            .copy {
+                inheritTabSize()
+                inheritThemeColors()
+            }
+        assertEquals(palette.foreground, restored.text.color)
+        assertEquals(palette.background, restored.background)
+        assertEquals(palette.caret, restored.caret)
+        assertEquals(8L, restored.indentSize)
+    }
+
+    @Test
+    fun incrementalOptionsAreAtomicAndAvoidUnnecessaryLayout() {
+        val doc = CodeDocument("one")
+        val editor = CodeEditorState(doc)
+        editor
+            .updateOptions {
+                theme = darkCodeTheme()
+                indentSize = 2L
+            }
+        val original = editor.options
+        assertFailsWith<IllegalArgumentException> { editor.updateOptions { tabSize = 0L } }
+        assertFailsWith<IllegalArgumentException> { editor.updateOptions { indentSize = -1L } }
+        assertFailsWith<IllegalArgumentException> { editor.updateOptions { rulers = [0L] } }
+        assertFailsWith<IllegalStateException> {
+            editor
+                .updateOptions {
+                    softWrap = true
+                    throw IllegalStateException()
+                }
+        }
+        assertSame(original, editor.options)
+        editor.updateOptions { softWrap = true }
+        assertSame(original.theme, editor.options.theme)
+        assertEquals(2L, editor.options.indentSize)
+        assertFalse(original.sameLayout(editor.options))
+        val wrap = editor.options
+        editor.updateOptions { insertSpaces = true }
+        assertTrue(wrap.sameLayout(editor.options))
+        assertTrue(wrap.samePaint(editor.options))
+        editor.updateOptions { background = Color.White }
+        assertTrue(wrap.sameLayout(editor.options))
+        assertFalse(wrap.samePaint(editor.options))
+        val diff = CodeDiffState(compareCode(doc.snapshot(), CodeDocument("two").snapshot()))
+        diff.options = editor.options
+        val initial = diff.geometry
+        diff.updateOptions { selection = Color.Black }
+        assertEquals(initial, diff.geometry)
+        diff.updateOptions { softWrap = false }
+        assertEquals(initial + 1L, diff.geometry)
+        assertSame(wrap.theme, diff.options.theme)
+        diff.close()
+        editor.close()
+    }
+
+    @Test
+    fun eventOrderIsIndependentOfInputOrderAndHistoryHasItsOwnOrigin() {
+        val doc = CodeDocument("abcd")
+        val e = CodeEditorState(doc)
+        val events = ArrayList<CodeDocumentChange>()
+        doc.onChange { change -> events.add(change) }
+        val edits = [
+            CodeEdit(Utf8Range(3L, 4L), "z"),
+            CodeEdit(Utf8Range(1L, 2L), "b"),
+            CodeEdit(Utf8Range(0L, 1L), "abc")
+        ]
+        val applied = e
+            .executeEdits(0L, edits, CodeEditKind.Paste) { context ->
+                assertEquals(Utf8Range(5L, 6L), context.rangeForInput(0L))
+                assertEquals(Utf8Range(3L, 4L), context.rangeForInput(1L))
+                assertEquals(Utf8Range(0L, 3L), context.rangeForInput(2L))
+                assertEquals(2L, context.mapping.changes.size)
+                CodeSelections([CodeSelection.caret(context.rangeForInput(0L).end)])
+            }
+        assertEquals(CodeEditResult.Applied, applied)
+        assertEquals(CodeEditOrigin.Edit(CodeEditKind.Paste), events[0L].origin)
+        assertEquals("abc", events[0L].changes[0L].readText())
+        assertEquals("z", events[0L].changes[1L].readText())
+        assertEquals(6L, e.selections.primary.range.start)
+        e.undo()
+        e.redo()
+        assertEquals(CodeEditOrigin.Undo, events[1L].origin)
+        assertEquals(CodeEditOrigin.Redo, events[2L].origin)
+        e
+            .executeEdits(
+                doc.version,
+                [CodeEdit(Utf8Range(1L, 2L), ""), CodeEdit(Utf8Range(0L, 1L), "")]
+            ) { context ->
+                assertEquals(Utf8Range(0L, 0L), context.rangeForInput(0L))
+                assertEquals(Utf8Range(0L, 0L), context.rangeForInput(1L))
+                CodeSelections([CodeSelection.caret(0L)])
+            }
+        e.undo()
+        assertEquals("abcbcz", doc.read(Utf8Range(0L, doc.byteLength)))
+        e.close()
+    }
+
+    @Test
+    fun providersCanPublishInOnChangeAndRejectStaleVersions() {
+        val doc = CodeDocument("a\nb")
+        val e = CodeEditorState(doc)
+        val diagnostics = doc.diagnostics("lint")
+        assertSame(diagnostics, doc.diagnostics("lint"))
+        val hints = e.inlayHints()
+        val lenses = e.codeLenses()
+        val delivered = ArrayList<Long>()
+        doc
+            .onChange { event ->
+                val v = event.version
+                assertTrue(
+                    doc.setFoldingRanges(expectedVersion = v, ranges = [CodeFoldRange(0L, 1L)])
+                )
+                assertTrue(diagnostics.set(expectedVersion = v, values = []))
+                assertTrue(hints.set(expectedVersion = v, hints = []))
+                assertTrue(lenses.set(expectedVersion = v, lenses = []))
+                assertEquals(CodeEditResult.Busy, doc.applyEdits(v, []))
+                delivered.add(v)
+            }
+        e.typeText("X")
+        assertEquals(1L, delivered.size)
+        assertFalse(doc.setFoldingRanges(0L, []))
+        assertFalse(hints.set(0L, []))
+        assertFalse(lenses.set(0L, []))
+        assertFalse(diagnostics.set(0L, []))
+        assertEquals(1L, doc.providedFolds.size)
+        val seen = ArrayList<Long>()
+        val language = scoopCodeLanguage()
+        val watch = doc
+            .onLanguageChange { value ->
+                assertSame(language, value!!)
+                seen.add(doc.languageRevision)
+            }
+        doc.language = Some(language)
+        assertEquals(1L, seen[0L])
+        watch.close()
+        doc.language = None
+        assertEquals(2L, doc.languageRevision)
+        assertEquals(1L, doc.version)
+        diagnostics.close()
+        e.close()
+    }
+
+    @Test
+    fun viewOwnsOneSearchAndRefreshesThemeAndMenuState() {
+        val e = CodeEditorState(CodeDocument("abc abc"))
+        val search = e.find
+        assertSame(search, e.find)
+        val beforeQuery = e.menuRevision.value
+        search.query = "abc"
+        assertTrue(e.menuRevision.value > beforeQuery)
+        assertTrue(e.canRunAction("find.next"))
+        assertSame(search.matches, search.matches)
+        val beforeMove = e.menuRevision.value
+        assertTrue(search.next())
+        assertTrue(e.menuRevision.value > beforeMove)
+        val palette = highContrastCodeTheme()
+        e.updateOptions { theme = palette }
+        val marks = ArrayList<CodeDecoration>()
+        e.decorationStore.collect(Utf8Range(0L, 7L), marks)
+        assertEquals(3L, marks.size)
+        assertEquals(Some(palette.findMatch), marks[0L].style.background)
+        assertEquals(Some(palette.currentFindMatch), marks[2L].style.background)
+        assertEquals(e.selections.primary.range, marks[2L].range)
+        search.query = "missing"
+        assertEquals(0L, search.matches.size)
+        assertFalse(e.canRunAction("find.next"))
+        e.close()
+    }
+
+    @Test
+    fun closedViewsRejectNewResourcesAndReleaseExistingOnes() {
+        val e = CodeEditorState(CodeDocument())
+        val decorations = e.decorations()
+        val find = e.find
+        find.query = "x"
+        e.close()
+        e.close()
+        assertTrue(e.isClosed)
+        assertEquals(0L, find.matchCount)
+        assertFailsWith<IllegalStateException> { e.find.matchCount }
+        assertFailsWith<IllegalStateException> { decorations.set([]) }
+        assertFailsWith<IllegalStateException> { e.decorations() }
+        assertFailsWith<IllegalStateException> { e.codeLenses() }
+        assertFailsWith<IllegalStateException> { e.inlayHints() }
+        assertFailsWith<IllegalStateException> { e.onSelectionChange { _ -> } }
+        assertFailsWith<IllegalStateException> { e.onViewportChange { _ -> } }
+        assertFailsWith<IllegalStateException> { e.onClose {} }
+        assertFailsWith<IllegalStateException> { e.addAction("sample", "Sample") { _ -> } }
+    }
+
+    @Test
+    fun scalarColumnsAreZeroBasedAndBoundedByLogicalLines() {
+        val doc = CodeDocument("a\r\n中😀e\u{301}\r\n")
+        val snapshot = doc.snapshot()
+        assertEquals(3L, doc.offsetAtScalar(1L, 0L))
+        assertEquals(6L, snapshot.offsetAtScalar(1L, 1L))
+        assertEquals(10L, doc.offsetAtScalar(1L, 2L))
+        assertEquals(11L, snapshot.offsetAtScalar(1L, 3L))
+        assertEquals(13L, doc.offsetAtScalar(1L, 100L))
+        assertEquals(15L, doc.offsetAtScalar(2L, 1L))
+        assertFailsWith<IllegalArgumentException> { doc.offsetAtScalar(-1L, 0L) }
+        assertFailsWith<IllegalArgumentException> { snapshot.offsetAtScalar(0L, -1L) }
+    }
+
+    @Test
+    fun savePointSplitsTypingAndTracksUndoRedoAndNewBranches() {
+        val d = CodeDocument()
+        val e = CodeEditorState(d)
+        assertFalse(d.isModified)
+        e.typeText("a")
+        assertTrue(d.isModified)
+        d.markSaved()
+        e.typeText("b")
+        e.typeText("c")
+        assertTrue(d.isModified)
+        e.undo()
+        assertEquals(1L, d.byteLength)
+        assertFalse(d.isModified)
+        e.redo()
+        assertTrue(d.isModified)
+        e.undo()
+        e.undo()
+        assertTrue(d.isModified)
+        e.typeText("x")
+        assertTrue(d.isModified)
+        assertFalse(e.canRedo)
+        d.clearHistory()
+        assertTrue(d.isModified)
+        assertFalse(e.canUndo)
+        d.markSaved()
+        assertFalse(d.isModified)
+        e.close()
+    }
+}

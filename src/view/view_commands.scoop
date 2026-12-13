@@ -154,15 +154,9 @@ internal fun CodeEditorState.goToUserLocation(text: String): Boolean {
     val number = fields[0L].trim().toLongOrNone() ?: return false
     val column = if (fields.size == 2L) fields[1L].trim().toLongOrNone() ?: return false else 1L
     if (number <= 0L || number > document.lineCount || column <= 0L) return false
-    val row = document.lineRange(number - 1L)
-    var index = 1L
-    var bytes = 0L
-    for (ch in document.read(row)) {
-        if (index == column) break
-        bytes += scalarBytes(ch)
-        index += 1L
-    }
-    goTo(CodePosition(number - 1L, bytes))
+    val offset = document.offsetAtScalar(number - 1L, column - 1L)
+    setSelections([CodeSelection.caret(offset)])
+    revealCursor()
     return true
 }
 

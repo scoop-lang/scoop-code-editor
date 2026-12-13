@@ -61,7 +61,7 @@ private class ReviewProbe(val report: (String) -> Unit) {
                             size = LogicalSize(950.0, 640.0)
                         }
                     )
-                diff.options = CodeEditorOptions(softWrap = true)
+                diff.updateOptions { softWrap = true }
                 diff.mode = CodeDiffMode.SideBySide
                 val probe = this
                 report("mount")
@@ -141,7 +141,7 @@ private class ReviewProbe(val report: (String) -> Unit) {
                 assertTrue(f.y > 0.0)
                 assertEquals(1L, f.rows[f.rows.size - 1L].run.block)
                 report("expand-and-scroll")
-                diff.options = CodeEditorOptions(softWrap = false)
+                diff.updateOptions { softWrap = false }
                 diff.mode = CodeDiffMode.SideBySide
                 diff.select(CodeDiffSide.Modified, CodeSelection.caret(fresh.lineRange(1L).end))
             }

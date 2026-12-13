@@ -49,7 +49,7 @@ private class LensWindow(
     private val end = MonotonicTimeSource.now() + Duration.seconds(18L)
     var finished = false
     init {
-        editor.options = CodeEditorOptions(softWrap = true)
+        editor.updateOptions { softWrap = true }
         val font = spanStyle {
             fontSize = Some(19.0);
             slant = Some(FontSlant.Italic)

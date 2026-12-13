@@ -130,21 +130,18 @@ internal class EditorInputSession(val editor: CodeEditorState) {
             .executeEdits(
                 doc.version,
                 edits,
-                Some(
-                    { map ->
-                        val mapped = map.mapSelections(before)
-                        val values = Array<CodeSelection>(mapped.values.size) { i ->
-                            if (i == before.primaryIndex)
-                                CodeSelection
-                                    .offsets(start + selection.anchor, start + selection.cursor)
-                            else
-                                mapped.values[i]
-                        }
-                        CodeSelections(values, before.primaryIndex)
-                    }
-                ),
                 if (work.wasComposition) CodeEditKind.Composition else CodeEditKind.Command
-            )
+            ) { map ->
+                val mapped = map.mapping.mapSelections(before)
+                val values = Array<CodeSelection>(mapped.values.size) { i ->
+                    if (i == before.primaryIndex)
+                        CodeSelection
+                            .offsets(start + selection.anchor, start + selection.cursor)
+                    else
+                        mapped.values[i]
+                }
+                CodeSelections(values, before.primaryIndex)
+            }
     }
 
     private fun rebuildPreview() {
@@ -156,6 +153,6 @@ internal class EditorInputSession(val editor: CodeEditorState) {
         val plan = prepareEdits(doc, edits)!!
         preview = Some(CodeSnapshot(plan.root, doc.version))
         previewMap = Some(plan.mapping)
-        reverseMap = Some(CodeEditMap(inverseChanges(plan.mapping.changes), []))
+        reverseMap = Some(CodeEditMap(inverseChanges(plan.mapping.changes)))
     }
 }

@@ -257,7 +257,7 @@ internal class CodeLayout(val ink: EditorInk) {
         val widgets = WidgetLayout(ink, context, size, gutter, doc, folds)
         val estimate = positive(opt.text.fontSize * 1.45)
         val styleChanged = when (options) {
-            case Some(val previous) -> previous !== opt;
+            case Some(val previous) -> !previous.sameLayout(opt);
             case None -> true
         }
         val fonts = ink.scope.defaultFonts

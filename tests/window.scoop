@@ -138,7 +138,7 @@ private class NativeWindowProbe {
                 assertEquals(original.byteLength + 4L, right.mounted!!.semanticValue.byteLength)
                 assertEquals(CodeEditResult.Applied, right.undo())
                 assertEquals(original, doc.read(Utf8Range(0L, doc.byteLength)))
-                right.options = CodeEditorOptions(softWrap = true)
+                right.updateOptions { softWrap = true }
                 right
                     .decorations()
                     .set(

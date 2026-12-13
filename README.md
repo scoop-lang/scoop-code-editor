@@ -53,13 +53,13 @@ val mergeView = codeMergeEditor(merge, Some({ snapshot -> save(snapshot) }))
 
 ## 嵌入编辑器
 
-宿主 Cone 可直接引用主库的发布标签。
+宿主 Cone 可从 Scoop registry 引用主库。
 
 ```toml
 [dependencies]
 "scoop:scoop.ui" = "0.1.0"
 "scoop:scoop.ui.component" = "0.1.0"
-"scoop:scoop.ui.editor" = { github = "scoop-lang/scoop-code-editor", tag = "scoop/scoop.ui.editor/v0.1.0", version = "0.1.0" }
+"scoop:scoop.ui.editor" = "0.1.0"
 ```
 
 本地联调可将主库依赖改成 `{ version = "0.1.0", path = "../scoop-code-editor" }`。
@@ -75,7 +75,21 @@ class SplitEditor(scope: ComponentScope) : Component(scope) {
     private val document = CodeDocument("val count = 1\n", Some(scoopCodeLanguage()))
     private val left = scope.resource { CodeEditorState(document) }
     private val right = scope.resource { CodeEditorState(document) }
-    private val find = scope.resource { CodeFind(left) }
+
+    init {
+        val common = codeEditorOptions {
+            theme = darkCodeTheme()
+            text { fontSize = 16.0 }
+            insertSpaces = true
+            indentSize = 2L
+        }
+        left.options = common
+        right.options = common.copy { softWrap = true }
+    }
+
+    fun setWrap(enabled: Boolean) {
+        left.updateOptions { softWrap = enabled }
+    }
 
     public override fun render(): View {
         val first = codeEditor(left)
@@ -87,6 +101,8 @@ class SplitEditor(scope: ComponentScope) : Component(scope) {
     }
 }
 ```
+
+用 `codeEditorOptions { … }` 从默认值开始，`options.copy { … }` 从已有配置派生。编辑器和 Diff 视图都支持 `updateOptions { … }`，未改动的设置继续保留。视图独占查找对象，宿主可直接设置 `left.find.query`，无需手动创建或释放。
 
 文档可以脱离窗口使用。`document.applyEdits` 接受同一版本的一批 UTF-8 字节范围替换。视图操作通过 `executeEdits` 加入同一份撤销历史。宿主也可以登记动作、设置范围装饰，或安装跟随文档位置的控件、行前／行后批注、按需解析的 CodeLens 按钮，以及参与折行和点击的行内提示。详见[公开接口约定](docs/SPEC.md)和[设计](docs/DESIGN.md)。
 
@@ -134,7 +150,7 @@ scoop run extensions/scoop.ui.editor.lsp --example language --release
 
 ## 本地验证
 
-宿主需要安装 Scoop 工具链和当前平台的 GUI 组件。2026-12-14 在 macOS arm64 使用 Scoop `0.1.0-alpha.3`（`8efe3a6de`）完成 Release 验收。109 项 AppKit 回归、15 次性能测量、2 项 Playground 测试、1 项 Review 测试、28 项 TextMate 测试和 27 项 LSP 测试全部通过，包含两个扩展示例的测试。[原生无障碍接口](https://github.com/scoop-lang/scoop/pull/219) · [视口滚动条](https://github.com/scoop-lang/scoop/pull/222) · [跨 Cone 泛型修复](https://github.com/scoop-lang/scoop/pull/225)
+宿主需要安装 Scoop 工具链和当前平台的 GUI 组件。2026-12-14 在 macOS arm64 使用 Scoop `0.1.0-alpha.3`（`8efe3a6de`）完成 Release 验收。117 项 AppKit 回归、15 次性能测量、2 项 Playground 测试、1 项 Review 测试、28 项 TextMate 测试和 27 项 LSP 测试全部通过，包含两个扩展示例的测试。[原生无障碍接口](https://github.com/scoop-lang/scoop/pull/219) · [视口滚动条](https://github.com/scoop-lang/scoop/pull/222) · [跨 Cone 泛型修复](https://github.com/scoop-lang/scoop/pull/225)
 
 `validation/appkit.sh` 在当前 macOS 桌面会话中以前台应用运行测试，覆盖真实原生输入、拖选、窗口焦点和辅助技术。可按用例或测试容器名称筛选。性能测量比较十万短行和同字节数的单条长行，分别在普通及开启扩展时各启动三个新进程，另有三个独立进程测量差异比较和合并。[本机测量结果](docs/PERFORMANCE.md)
 

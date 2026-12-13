@@ -19,7 +19,9 @@ public class CodeEditorTheme public constructor(
     public val bracketEdge: Color = caret,
     public val whitespace: Color = gutter,
     public val guide: Color = gutter.withAlpha(0.48),
-    public val diagnostics: CodeDiagnosticColors = CodeDiagnosticColors()
+    public val diagnostics: CodeDiagnosticColors = CodeDiagnosticColors(),
+    public val findMatch: Color = Color(0.99, 0.78, 0.25, 0.38),
+    public val currentFindMatch: Color = Color(0.94, 0.45, 0.08, 0.58)
 ) {
     private val styles = HashMap<String, SpanStyle>()
     init {
@@ -97,5 +99,7 @@ public fun highContrastCodeTheme(): CodeEditorTheme = CodeEditorTheme(
         Color(1.0, 0.66, 0.86),
         Color(0.54, 0.9, 1.0),
         Color(0.70, 0.83, 1.0)
-    )
+    ),
+    findMatch = Color(0.0, 0.34, 0.36),
+    currentFindMatch = Color(0.58, 0.19, 0.0)
 )

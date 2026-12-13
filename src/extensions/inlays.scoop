@@ -27,8 +27,8 @@ public class CodeInlayHints internal constructor(
     private val doc: CodeDocument,
     private val group: CodeDecorations
 ) : Closeable {
-    public fun set(version: Long, hints: List<CodeInlayHint>): Boolean {
-        if (version != doc.version) return false
+    public fun set(expectedVersion: Long, hints: List<CodeInlayHint>): Boolean {
+        if (expectedVersion != doc.version) return false
         val values = ArrayList<CodeDecoration>()
         for (hint in hints) {
             if (!scalarBoundary(doc.root, hint.offset) ||

@@ -48,7 +48,7 @@ private class WrappedEditProbe {
     fun event(host: UiHost, app: ActiveApplication, event: ApplicationEvent) {
         when (event) {
             case Resumed -> {
-                editor.options = CodeEditorOptions(softWrap = true)
+                editor.updateOptions { softWrap = true }
                 val w = app
                     .createWindow(
                         windowAttributes {

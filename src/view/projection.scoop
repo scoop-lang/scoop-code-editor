@@ -6,11 +6,6 @@ import scoop.charset.graphemeBoundaries
 import scoop.text.indexOf
 import scoop.charset.unicodeScalarWidth
 
-internal fun scalarBytes(ch: Char): Long {
-    val cp = ch.code
-    return if (cp < 128) 1L else if (cp < 2048) 2L else if (cp < 65536) 3L else 4L
-}
-
 internal fun graphemeOffsets(text: String): Array<Long> {
     val scalars = graphemeBoundaries(text)
     val result = ArrayList<Long>()
