@@ -181,7 +181,7 @@ private fun CodeEditorState.followBracket(select: Boolean) {
     val old = selections
     val result = Array<CodeSelection>(old.values.size) { i ->
         val entry = old.values[i]
-        when (val match = matchingBrackets(entry.cursor.byteOffset)) {
+        when (matchingBrackets(entry.cursor.byteOffset)) {
             case Some(val m) -> {
                 val forward = m.current.start < m.partner.start
                 val dest = if (forward) m.partner.end else m.partner.start

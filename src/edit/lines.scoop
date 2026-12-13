@@ -193,7 +193,7 @@ public fun CodeEditorState.editLines(cmd: CodeLineCommand): CodeEditResult {
                 CodeSelections(
                     Array<CodeSelection>(before.values.size) { i ->
                         val s = before.values[i]
-                        when (val target = targets[i]) {
+                        when (targets[i]) {
                             case Some(val t) -> {
                                 val at = map.insertedRange(t.editIndex).start
                                 CodeSelection(

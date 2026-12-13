@@ -64,13 +64,13 @@ internal fun lineInlays(line: Utf8Range, values: Array<CodeDecoration>): Array<L
     val result = ArrayList<LineInlay>()
     for (d in values) {
         if (d.range.start >= line.start && d.range.start <= line.end)
-            when (val text = d.style.before) {
+            when (d.style.before) {
                 case Some(val t) ->
                     result.add(LineInlay(d.range.start - line.start, CodeInlaySide.Before, t))
                 case None -> {}
             }
         if (d.range.end >= line.start && d.range.end <= line.end)
-            when (val text = d.style.after) {
+            when (d.style.after) {
                 case Some(val t) ->
                     result.add(LineInlay(d.range.end - line.start, CodeInlaySide.After, t))
                 case None -> {}

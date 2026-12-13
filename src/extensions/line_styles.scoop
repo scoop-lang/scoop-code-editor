@@ -21,7 +21,7 @@ private fun sameLayers(a: Array<RunLayer>, b: Array<RunLayer>): Boolean {
     if (a.size != b.size) return false
     for (i in 0L..<a.size) {
         if (a[i].color != b[i].color) return false
-        when (val left = a[i].font) {
+        when (a[i].font) {
             case Some(val f) -> {
                 val right = b[i].font ?: return false;
                 if (f !== right) return false
@@ -115,7 +115,7 @@ private fun styledRun(text: String, layers: Array<RunLayer>): TextSpan {
         val child = nested
         val layer = layers[count]
         nested = textSpan {
-            when (val overrideStyle = layer.font) {
+            when (layer.font) {
                 case Some(val font) -> style = font;
                 case None -> {}
             }

@@ -55,7 +55,7 @@ internal class LensEntry(lens: CodeLens) {
     internal var live = true
     internal var resolvedAt = -1L
     internal val action = state<CodeLensAction?>(
-        when (val c = content) {
+        when (content) {
             case Ready(val a) -> Some(a)
             case Deferred(_, _) -> None
         }
@@ -181,7 +181,7 @@ internal class LensStore(val editor: CodeEditorState) {
                     .proxy()
                     .post { _ ->
                         scheduled = false
-                        when (val current = ink.currentFrame()) {
+                        when (ink.currentFrame()) {
                             case Some(val value) -> resolve(value)
                             case None -> {}
                         }
@@ -197,7 +197,7 @@ internal class LensStore(val editor: CodeEditorState) {
         for (placed in frame.placedWidgets)
             for (entry in placed.widget.lenses) {
                 if (!entry.pending(version) || version != doc.version) continue
-                when (val contribution = entry.content) {
+                when (entry.content) {
                     case Deferred(_, val provide) -> {
                         entry.resolvedAt = version
                         val action = provide(snapshot)
@@ -238,7 +238,7 @@ private class LensButtons(
             for (entry in entries) {
                 val action = entry.action.value
                 val title = action?.title ?:
-                    when (val data = entry.content) {
+                    when (entry.content) {
                         case Ready(val a) -> a.title
                         case Deferred(val label, _) -> label
                     }

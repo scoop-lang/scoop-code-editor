@@ -411,7 +411,7 @@ internal class CodeLayout(val ink: EditorInk) {
         val measured = HashMap<Long, ShapedLine>()
         val rows = ArrayList<ScreenRow>()
         fun measureBody(visual: Long): ShapedLine {
-            when (val cached = measured[visual]) {
+            when (measured[visual]) {
                 case Some(val body) -> return body
                 case None -> {}
             }

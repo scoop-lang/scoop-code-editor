@@ -85,7 +85,7 @@ public fun CodeEditorState.restoreViewState(saved: CodeViewState) {
     )
     reveal = None
     scroll.scrollTo(saved.scrollOffset)
-    pendingReading = when (val first = saved.first) {
+    pendingReading = when (saved.first) {
         case Some(val pos) ->
             Some(
                 ReadingAnchor(
@@ -97,7 +97,7 @@ public fun CodeEditorState.restoreViewState(saved: CodeViewState) {
             )
         case None -> None
     }
-    when (val ink = mounted) {
+    when (mounted) {
         case Some(val view) -> {
             view.layoutEngine.anchor = pendingReading;
             pendingReading = None;
@@ -188,7 +188,7 @@ internal class GoToPanel(val editor: CodeEditorState, scope: ComponentScope) : C
         editor.gotoPanel?.close()
         editor.gotoPanel = None
         editor.focusAfterLayout = true
-        when (val ink = editor.mounted) {
+        when (editor.mounted) {
             case Some(val view) -> view.scope.requestLayout();
             case None -> {}
         }

@@ -262,7 +262,7 @@ private class PerformanceWindow(val run: EditorMeasurements, val editor: CodeEdi
                 run.report("scroll-to-frame", stamp)
                 fun at(x: Double, y: Double): TextPosition {
                     val box = ink.area.toWindow(Rect(current.gutter + x, y, 1.0, 1.0))!!
-                    return when (val target = editor.hitTest(Point(box.x, box.y))!!) {
+                    return when (editor.hitTest(Point(box.x, box.y))!!) {
                         case Text(val pos) -> pos
                         else -> throw IllegalStateException(Some("benchmark point must hit text"))
                     }

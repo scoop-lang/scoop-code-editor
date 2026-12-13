@@ -177,7 +177,7 @@ public class CodeFind public constructor(
         panel = None
         suspended = true
         highlights.clear()
-        when (val ink = editor.mounted) {
+        when (editor.mounted) {
             case Some(val view) -> {
                 editor.focusAfterLayout = true;
                 view.scope.requestLayout()

@@ -116,7 +116,7 @@ private class FoldWindow(val mouse: FunPtr<(Ptr<Unit>, Int, Double, Double, Int,
                                     2.0
                                 val x = left.options.glyphStart() + 7.0
                                 val win = leftInk.area.toWindow(Rect(x, y, 1.0, 1.0))!!
-                                when (val target = left.hitTest(Point(win.x, win.y))!!) {
+                                when (left.hitTest(Point(win.x, win.y))!!) {
                                     case GutterGlyph(val line, val mark) -> {
                                         assertEquals(0L, line);
                                         assertEquals("Toggle breakpoint", mark.label)

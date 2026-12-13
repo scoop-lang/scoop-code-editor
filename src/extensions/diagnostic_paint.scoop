@@ -30,7 +30,7 @@ private fun markerRects(row: ScreenRow, range: Utf8Range, emit: (Rect) -> Unit) 
                     emit(box.rect)
             }
     } else if (range.start == range.end && a == b) {
-        when (val rect = row.ink.layout.caret(row.display(TextPosition(a)))) {
+        when (row.ink.layout.caret(row.display(TextPosition(a)))) {
             case Some(val r) -> emit(Rect(r.x, r.y, 5.0, r.height))
             case None -> {}
         }

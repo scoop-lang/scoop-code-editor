@@ -33,7 +33,7 @@ private fun EditorInk.pointerUnit(
         return CodeSelection.offsets(r.start, r.end)
     }
     if (unit == SelectionUnit.Word) {
-        when (val language = editor.document.language) {
+        when (editor.document.language) {
             case Some(val configured) -> {
                 val word = editor.document.wordRangeAt(at.byteOffset, configured.wordPattern)
                 if (word.end > word.start) return CodeSelection.offsets(word.start, word.end)
@@ -61,9 +61,9 @@ internal fun EditorInk.beginDrag(point: Point, count: Long, mods: Modifiers) {
             return
         }
     }
-    when (val mark = glyphAt(frame, point)) {
+    when (glyphAt(frame, point)) {
         case Some(val m) ->
-            when (val click = m.glyph.onClick) {
+            when (m.glyph.onClick) {
                 case Some(val f) -> {
                     f(editor, m.line);
                     return
@@ -73,9 +73,9 @@ internal fun EditorInk.beginDrag(point: Point, count: Long, mods: Modifiers) {
             }
         case None -> {}
     }
-    when (val mark = frame.inlayAt(point)) {
+    when (frame.inlayAt(point)) {
         case Some(val hint) ->
-            when (val click = hint.text.onClick) {
+            when (hint.text.onClick) {
                 case Some(val invoke) -> {
                     invoke(editor, hint.offset);
                     return
@@ -143,7 +143,7 @@ internal fun EditorInk.updateDrag(point: Point, frame: EditorFrame) {
     val x = clampCoordinate(point.x, frame.size.width)
     val y = clampCoordinate(point.y, frame.size.height - 1.0)
     val hit = frame.hit(Point(x, y)) ?: return
-    when (val col = gesture.column) {
+    when (gesture.column) {
         case Some(val c) -> {
             c.cursor = hit
             c.x = x - frame.gutter + frame.origin.x

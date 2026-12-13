@@ -135,7 +135,7 @@ internal fun EditorInk.event(context: RoutedEventContext, event: InputEvent) {
                 updateDrag(point, frame)
                 context.consume()
             } else
-                when (val point = context.localPosition) {
+                when (context.localPosition) {
                     case Some(val p) -> diagnosticHover(p);
                     case None -> {}
                 }

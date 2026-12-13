@@ -73,7 +73,7 @@ internal fun EditorInk.columnStep(direction: TextMovement) {
     val saved = column
     val c = when (saved) {
         case Some(val previous) ->
-            when (val selected = previous.applied) {
+            when (previous.applied) {
                 case Some(val old) -> if (old === editor.selections) Some(previous) else None
                 case None -> None
             }

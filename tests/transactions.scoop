@@ -226,7 +226,7 @@ private class EditorTransactionTests {
         assertEquals("a-b", allText(doc))
         view.redo()
         assertEquals("a123-b123", allText(doc))
-        for (step in 0L..<2L) {
+        for (_ in 0L..<2L) {
             val edits = Array<CodeEdit>(2L) { i ->
                 val end = view.selections.values[i].cursor.byteOffset
                 edit(end - 1L, end, "")
@@ -243,7 +243,7 @@ private class EditorTransactionTests {
         view.undo()
         assertEquals("a123-b123", allText(doc))
         view.setSelections([CodeSelection.caret(0L)])
-        for (step in 0L..<2L) {
+        for (_ in 0L..<2L) {
             view.executeEdits(doc.version, [edit(0L, 1L, "")], None, CodeEditKind.DeleteForward)
         }
         assertEquals("23-b123", allText(doc))

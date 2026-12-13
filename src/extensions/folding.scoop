@@ -23,7 +23,7 @@ public class CodeFolding internal constructor(private val editor: CodeEditorStat
     private fun invalidate() {
         revision += 1L
         cache = None
-        when (val ink = editor.mounted) {
+        when (editor.mounted) {
             case Some(val view) -> if (!view.ended) view.scope.requestLayout();
             case None -> {}
         }

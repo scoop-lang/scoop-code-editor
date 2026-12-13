@@ -21,7 +21,7 @@ internal fun CodeDocument.transact(
             case Some(val compute) -> {
                 val selected = try {
                     compute(plan.mapping)
-                } catch (error: Exception) {
+                } catch (_: Exception) {
                     return CodeEditResult.Invalid
                 }
                 val checked = normalizedSelections(plan.root, selected) ?:

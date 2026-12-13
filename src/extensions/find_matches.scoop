@@ -127,7 +127,7 @@ internal fun SearchHit.expandReplacement(text: String, useGroups: Boolean): Stri
                     out.append(captures[name.toString()]?.value ?: "")
                     index = end + 1L
                     continue
-                } catch (error: IllegalArgumentException) {
+                } catch (_: IllegalArgumentException) {
                     out.append('$');
                     continue
                 }
