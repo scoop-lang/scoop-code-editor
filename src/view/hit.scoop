@@ -45,11 +45,11 @@ public fun CodeEditorState.hitTest(windowPoint: Point): CodeHitTarget? {
             }
         )
     }
-    when (val mark = ink.glyphAt(frame, point)) {
+    when (ink.glyphAt(frame, point)) {
         case Some(val m) -> return Some(CodeHitTarget.GutterGlyph(m.line, m.glyph))
         case None -> {}
     }
-    when (val hint = frame.inlayAt(point)) {
+    when (frame.inlayAt(point)) {
         case Some(val h) -> return Some(CodeHitTarget.Inlay(h.offset, h.side, h.text))
         case None -> {}
     }

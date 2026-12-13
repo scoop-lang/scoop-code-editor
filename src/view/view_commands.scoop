@@ -85,7 +85,7 @@ public fun CodeEditorState.restoreViewState(saved: CodeViewState) {
     )
     reveal = None
     scroll.scrollTo(saved.scrollOffset)
-    pendingReading = when (val first = saved.first) {
+    pendingReading = when (saved.first) {
         case Some(val pos) ->
             Some(
                 ReadingAnchor(
@@ -97,7 +97,7 @@ public fun CodeEditorState.restoreViewState(saved: CodeViewState) {
             )
         case None -> None
     }
-    when (val ink = mounted) {
+    when (mounted) {
         case Some(val view) -> {
             view.layoutEngine.anchor = pendingReading;
             pendingReading = None;
@@ -108,10 +108,44 @@ public fun CodeEditorState.restoreViewState(saved: CodeViewState) {
     }
 }
 
+internal fun CodeEditorState.mapViewport(mapping: CodeEditMap) {
+    when (reveal) {
+        case Some(val r) -> {
+            val pos = TextPosition(mapping.map(r.position.byteOffset), r.position.affinity)
+            reveal = Some(RevealRequest(pos, r.center))
+        }
+
+        case None -> {}
+    }
+    val ink = mounted
+    val previous = when (ink) {
+        case None -> pendingReading
+
+        case Some(val view) -> {
+            val request = scroll.requestRevision
+            val frame = view.accepted
+            when (view.layoutEngine.anchor) {
+                case Some(val anchor) -> Some(anchor)
+                case None ->
+                    if (frame?.scrollRevision == Some(request))
+                        frame!!.readingAnchor(request)
+                    else
+                        None
+            }
+        }
+    }
+    val a = previous ?: return
+    val next = Some(ReadingAnchor(mapping.map(a.offset), a.screenY, a.request, a.affinity))
+    when (ink) {
+        case Some(val view) -> view.layoutEngine.anchor = next
+        case None -> pendingReading = next
+    }
+}
+
 public fun CodeEditorState.goTo(position: CodePosition) {
     val offset = document.clampPosition(position)
     setSelections([CodeSelection.caret(offset)])
-    revealRange(selections.primary.range)
+    revealCursor()
 }
 
 internal fun CodeEditorState.goToUserLocation(text: String): Boolean {
@@ -154,7 +188,7 @@ internal class GoToPanel(val editor: CodeEditorState, scope: ComponentScope) : C
         editor.gotoPanel?.close()
         editor.gotoPanel = None
         editor.focusAfterLayout = true
-        when (val ink = editor.mounted) {
+        when (editor.mounted) {
             case Some(val view) -> view.scope.requestLayout();
             case None -> {}
         }

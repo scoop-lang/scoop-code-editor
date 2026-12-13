@@ -5,6 +5,8 @@ import scoop.graphics.text.TextPosition
 import scoop.ui.*
 import scoop.window.Utf8Range
 
+internal struct RevealRequest(val position: TextPosition, val center: Boolean)
+
 public class CodeEditorState public constructor(public val document: CodeDocument) : Closeable {
     internal val identity = EditorIdentity()
     internal val selectionEvents = EditorSignal<CodeSelections>()
@@ -20,9 +22,9 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
     internal var focusAfterLayout = false
     internal var gotoPanel: Closeable? = None
     internal var pendingReading: ReadingAnchor? = None
-    internal var centerReveal = false
     internal var menuStatus = -1
     internal var activeFind: CodeFind? = None
+    internal var occurrences: OccurrenceSearch? = None
     public val find: CodeFind get() = activeFind ?: CodeFind(this)
     internal val lensStore = LensStore(this)
     public fun codeLenses(): CodeLenses = lensStore.create()
@@ -34,7 +36,7 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
     }
     public fun decorations(): CodeDecorations = decorationStore.create()
     internal var mounted: EditorInk? = None
-    internal var reveal: Utf8Range? = None
+    internal var reveal: RevealRequest? = None
     internal val viewportEvents = EditorSignal<Array<Utf8Range>>()
     public val scroll = ScrollState()
     private var settings = CodeEditorOptions()
@@ -68,10 +70,10 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
         val local = ink.clippedCaret(frame, frame.displayPosition(position)) ?: return None
         return ink.area.toWindow(local)
     }
-    private fun endIsVisible(range: Utf8Range): Boolean {
+    private fun isVisible(position: TextPosition): Boolean {
         val ink = mounted ?: return false
         val frame = ink.currentFrame() ?: return false
-        val r = frame.displayCaret(frame.displayPosition(TextPosition(range.end))) ?: return false
+        val r = frame.displayCaret(frame.displayPosition(position)) ?: return false
         return r.x >=
             frame.gutter &&
             r.x +
@@ -88,10 +90,18 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
         if (!validRange(document.root, range))
             throw IllegalArgumentException(Some("invalid reveal range"))
         folding.reveal(document.positionAt(range.start).line)
-        folding.reveal(document.positionAt(range.end).line)
-        if (!center && reveal == None && endIsVisible(range)) return
-        centerReveal = center
-        reveal = Some(range)
+        requestReveal(TextPosition(range.end), center)
+    }
+
+    internal fun revealCursor(center: Boolean = false) = requestReveal(
+        selections.primary.cursor,
+        center
+    )
+
+    private fun requestReveal(position: TextPosition, center: Boolean) {
+        folding.reveal(document.positionAt(position.byteOffset).line)
+        if (!center && reveal == None && isVisible(position)) return
+        reveal = Some(RevealRequest(position, center))
         when (mounted) {
             case Some(val ink) -> {
                 val held = ink.layoutEngine.anchor
@@ -132,16 +142,22 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
     public fun onSelectionChange(listener: (CodeSelections) -> Unit): Closeable = selectionEvents
         .listen(listener)
 
-    public fun setSelections(values: List<CodeSelection>, primaryIndex: Long = 0L) {
+    public fun setSelections(values: List<CodeSelection>, primaryIndex: Long = 0L) = select(
+        CodeSelections(values, primaryIndex),
+        None
+    )
+
+    internal fun select(input: CodeSelections, search: OccurrenceSearch?) {
         if (closed || document.busy)
             throw IllegalStateException(Some("editor is closed or delivering an edit"))
-        val next = normalizedSelections(document.root, CodeSelections(values, primaryIndex)) ?:
+        val next = normalizedSelections(document.root, input) ?:
             throw IllegalArgumentException(Some("invalid editor selections"))
         breakUndoGroup()
-        if (install(next)) selectionEvents.emit(next)
+        if (install(next, search)) selectionEvents.emit(next)
     }
 
-    internal fun install(next: CodeSelections): Boolean {
+    internal fun install(next: CodeSelections, search: OccurrenceSearch? = None): Boolean {
+        occurrences = search
         if (sameSelections(current, next)) return false
         current = next
         return true
@@ -170,6 +186,7 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
         mounted?.stateClosed()
         diagnosticView.dismiss()
         activeFind?.close()
+        occurrences = None
         gotoPanel?.close()
         gotoPanel = None
         actions.clear()

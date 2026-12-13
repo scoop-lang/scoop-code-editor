@@ -9,7 +9,8 @@ internal class HistoryItem(
     val owner: EditorIdentity?,
     val before: CodeSelections?,
     val after: CodeSelections?,
-    val kind: CodeEditKind
+    val kind: CodeEditKind,
+    val insertedPairs: Array<InsertedPair>? = None
 )
 
 internal fun inverseChanges(changes: Array<CodeChange>): Array<CodeChange> {
@@ -39,6 +40,8 @@ private fun mergeHistory(a: HistoryItem, b: HistoryItem): HistoryItem? {
     val before = b.before ?: return None
     if (owner !==
         other ||
+        a.insertedPairs?.size !=
+        None ||
         a.kind !=
         b.kind ||
         !sameSelections(after, before) ||
@@ -92,7 +95,9 @@ private fun mergeHistory(a: HistoryItem, b: HistoryItem): HistoryItem? {
         combined.add(CodeChange(old, fresh, removed, added))
         delta += length - (old.end - old.start)
     }
-    return Some(HistoryItem(combined.toArray(), a.owner, a.before, b.after, a.kind))
+    return Some(
+        HistoryItem(combined.toArray(), a.owner, a.before, b.after, a.kind, b.insertedPairs)
+    )
 }
 
 internal class EditHistory {

@@ -91,7 +91,7 @@ internal class DiagnosticView(val editor: CodeEditorState) {
         }
         val current = editor.selections.primary
         var index = -1L
-        when (val selected = active) {
+        when (active) {
             case Some(val previous) ->
                 for (i in 0L..<items.size)
                     if (items[i].detail === previous && current.range == items[i].range) {

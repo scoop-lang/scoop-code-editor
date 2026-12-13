@@ -6,6 +6,49 @@ import scoop.window.Utf8Range
 @Test
 private class EditorLineTests {
     @Test
+    fun adjacentInsertionTargetsKeepSeparateCaretsAndUndoTogether() {
+        val doc = CodeDocument("a\nb")
+        val e = CodeEditorState(doc)
+        e.setSelections([CodeSelection.caret(0L), CodeSelection.caret(2L)], 1L)
+        assertTrue(e.runAction("line.insertBelow"))
+        assertEquals("a\n\nb\n", doc.read(Utf8Range(0L, doc.byteLength)))
+        assertEquals(2L, e.selections.values.size)
+        assertEquals(2L, e.selections.values[0L].cursor.byteOffset)
+        assertEquals(5L, e.selections.primary.cursor.byteOffset)
+        e.undo()
+        assertEquals("a\nb", doc.read(Utf8Range(0L, doc.byteLength)))
+        assertEquals(1L, e.selections.primaryIndex)
+        assertTrue(e.runAction("line.insertAbove"))
+        assertEquals("\na\n\nb", doc.read(Utf8Range(0L, doc.byteLength)))
+        assertEquals(0L, e.selections.values[0L].cursor.byteOffset)
+        assertEquals(3L, e.selections.primary.cursor.byteOffset)
+    }
+
+    @Test
+    fun insertLinesDeduplicatesTargetsAndPreservesLocalIndentationAndEndings() {
+        val doc = CodeDocument("  a\r\n\tb\nc")
+        val e = CodeEditorState(doc)
+        e
+            .setSelections(
+                [CodeSelection.caret(0L), CodeSelection.caret(2L), CodeSelection.caret(6L)],
+                1L
+            )
+        e.editLines(CodeLineCommand.InsertBelow)
+        assertEquals("  a\r\n  \r\n\tb\n\t\nc", doc.read(Utf8Range(0L, doc.byteLength)))
+        assertEquals(2L, e.selections.values.size)
+        assertEquals(0L, e.selections.primaryIndex)
+        assertEquals(7L, e.selections.primary.cursor.byteOffset)
+        e.undo()
+        assertEquals(3L, e.selections.values.size)
+        e.setSelections([CodeSelection.offsets(8L, 0L)])
+        e.editLines(CodeLineCommand.InsertAbove)
+        assertEquals("  \r\n  a\r\n\tb\nc", doc.read(Utf8Range(0L, doc.byteLength)))
+        e.undo()
+        e.editLines(CodeLineCommand.InsertBelow)
+        assertEquals("  a\r\n\tb\n\t\nc", doc.read(Utf8Range(0L, doc.byteLength)))
+    }
+
+    @Test
     fun moveDuplicateAndDeleteRestoreSelectionsAndMixedLineEndings() {
         val doc = CodeDocument("pre\r\n α\n中\r\nend")
         val view = CodeEditorState(doc)

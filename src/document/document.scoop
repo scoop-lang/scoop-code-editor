@@ -57,8 +57,14 @@ public class CodeSnapshot internal constructor(
     public fun positionAt(offset: Long): CodePosition = treePosition(root, offset)
     public fun offsetAt(position: CodePosition): Long = treeOffset(root, position)
 
-    public fun forEachChunk(visit: (String) -> Unit) {
-        visitPieces(root, 0L, byteLength) { chunk, start, end ->
+    public fun forEachChunk(visit: (String) -> Unit) = forEachChunk(
+        Utf8Range(0L, byteLength),
+        visit
+    )
+
+    internal fun forEachChunk(range: Utf8Range, visit: (String) -> Unit) {
+        if (!validRange(root, range)) throw IllegalArgumentException(Some("invalid UTF-8 range"))
+        visitPieces(root, range.start, range.end) { chunk, start, end ->
             val bytes = Array<Byte>(end - start) { i -> chunk.byteAt(start + i) }
             @Unsafe {
                 visit(String.fromUtf8Unchecked(bytes))
@@ -68,11 +74,14 @@ public class CodeSnapshot internal constructor(
 }
 
 public class CodeDocument public constructor(text: String = "", language: CodeLanguage? = None) {
+    internal var languageRevision = 0L
     public var language: CodeLanguage? = language
         set(value) {
             field = value
+            languageRevision += 1L
             tokenCache.clear()
             for (view in views) {
+                view.occurrences = None
                 view.generatedPairs.clear()
                 view.menuRevision.value += 1L
                 view.mounted?.decorationChanged(DecorationUpdate.Metrics)

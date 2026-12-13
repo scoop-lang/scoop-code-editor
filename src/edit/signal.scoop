@@ -35,9 +35,22 @@ internal class EditorSignal<T> {
         }
     }
     internal fun emit(value: T) {
+        val failure = deliver(value) ?: return
+        throw failure
+    }
+
+    // An edit publishes one document event and possibly several selection events.
+    internal fun deliver(value: T, previous: Throwable? = None): Throwable? {
+        var failure = previous
         for (slot in slots.toArray()) {
-            if (slot.active) slot.call(value)
+            if (!slot.active) continue
+            try {
+                slot.call(value)
+            } catch (error: Throwable) {
+                failure = Some(failure ?: error)
+            }
         }
+        return failure
     }
     internal fun clear() {
         for (slot in slots)

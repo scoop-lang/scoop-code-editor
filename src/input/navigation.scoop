@@ -19,7 +19,8 @@ private fun EditorInk.moveInLayout(
     cursor: TextPosition,
     move: TextMovement,
     preferred: Double?,
-    frame: EditorFrame
+    frame: EditorFrame,
+    smartHome: Boolean
 ): TextPosition {
     val doc = editor.document
     val logical = doc.positionAt(cursor.byteOffset)
@@ -51,7 +52,7 @@ private fun EditorInk.moveInLayout(
             cursor
         val pos = row.display(at)
         val layout = row.ink.layout
-        if (move == TextMovement.LineStart) {
+        if (smartHome && move == TextMovement.LineStart) {
             val edge = layout.moveCaret(pos, CaretMovement.LineStart)?.position ?: pos
             val start = row.source(edge)
             if (start.byteOffset == row.range.start) {
@@ -85,11 +86,11 @@ private fun EditorInk.moveInLayout(
             val b = layout.moveWord(pos.byteOffset, forward)
             if (b != pos.byteOffset) return@withLine row.source(TextPosition(b))
         } else if (move == TextMovement.PageUp || move == TextMovement.PageDown) {
-            val dy = if (move == TextMovement.PageUp) -frame.size.height else frame.size.height
-            val targetY = layoutEngine.lineAtPage(logical.line, dy)
-            return@withLine withLine(targetY, frame) { next ->
-                next.source(next.ink.layout.hitTest(Point(preferred ?: 0.0, 0.0)))
-            }
+            val caret = layout.caret(pos) ?: return@withLine cursor
+            return@withLine layoutEngine
+                .pageDestination(
+                    frame, row, caret, preferred ?: caret.x, move == TextMovement.PageDown
+                )
         } else {
             val next = layout.moveCaret(pos, action, preferred)
             if (words !=
@@ -153,9 +154,10 @@ internal fun EditorInk.destination(
     cursor: TextPosition,
     move: TextMovement,
     preferred: Double?,
-    frame: EditorFrame
+    frame: EditorFrame,
+    smartHome: Boolean = true
 ): TextPosition {
-    val next = moveInLayout(cursor, move, preferred, frame)
+    val next = moveInLayout(cursor, move, preferred, frame, smartHome)
     return editor.folding.visibleDestination(cursor, next, frame.folds)
 }
 
@@ -179,7 +181,7 @@ internal fun EditorInk.move(motion: TextMovement, extend: Boolean) {
         else if (preferredX.size == old.values.size && preferredX[i] != None)
             preferredX[i]
         else
-            Some((frame.displayCaret(s.cursor)?.x ?: frame.gutter) - frame.gutter + frame.origin.x)
+            Some(columnX(s.cursor, frame))
         val target = if (!extend &&
             s.range.start <
             s.range.end &&
@@ -201,6 +203,10 @@ internal fun EditorInk.command(cmd: TextEditCommand): Boolean = !ended &&
 
 internal fun EditorInk.cancelComposition() {
     input.synchronize(true)
+    restartInput()
+}
+
+internal fun EditorInk.restartInput() {
     retiring = area.restartTextInput()
     projectionChanged = true
     scope.requestLayout()
@@ -222,7 +228,7 @@ internal fun EditorInk.deleteTo(d: TextDeletion) {
         if (s.range.start != s.range.end)
             s
         else
-            CodeSelection(s.anchor, destination(s.cursor, motion, None, frame))
+            CodeSelection(s.anchor, destination(s.cursor, motion, None, frame, smartHome = false))
     }
     val normalized = normalizedSelections(
         editor.document.root,

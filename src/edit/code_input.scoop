@@ -2,7 +2,7 @@ package scoop.ui.editor
 
 import scoop.window.Utf8Range
 
-private class InputReplacement(
+internal class InputReplacement(
     val text: String,
     val anchor: Long,
     val cursor: Long,
@@ -11,42 +11,76 @@ private class InputReplacement(
     val range: Utf8Range? = None
 )
 
-private class InputResult {
-    var changes: CodeEditMap? = None
-}
-
 private fun CodeEditorState.applyInput(
     kind: CodeEditKind,
     make: (CodeSelection) -> InputReplacement
 ): CodeEditResult {
+    if (closed) return CodeEditResult.Invalid
+    if (readOnly) return CodeEditResult.ReadOnly
+    if (document.busy) return CodeEditResult.Busy
+    val version = document.version
     val before = selections
-    val parts = Array<InputReplacement>(before.values.size) { i -> make(before.values[i]) }
+    // A host's Enter rule must see the same text and selections for every cursor.
+    document.busy = true
+    val parts = try {
+        Array<InputReplacement>(before.values.size) { i -> make(before.values[i]) }
+    } finally {
+        document.busy = false
+    }
     val edits = Array<CodeEdit>(parts.size) { i ->
         CodeEdit(parts[i].range ?: before.values[i].range, parts[i].text)
     }
-    val capture = InputResult()
-    val result = executeEdits(
-        document.version,
-        edits,
-        Some(
-            { map ->
-                capture.changes = Some(map)
-                CodeSelections(
-                    Array<CodeSelection>(parts.size) { i ->
-                        val start = map.insertedRange(i).start
-                        CodeSelection.offsets(start + parts[i].anchor, start + parts[i].cursor)
-                    },
-                    before.primaryIndex
-                )
-            }
-        ),
-        kind
-    )
-    if (result != CodeEditResult.Applied && result != CodeEditResult.Unchanged) return result
-    val map = capture.changes!!
+    return document
+        .transact(
+            Some(this), version,
+            edits,
+            Some(
+                { map ->
+                    CodeSelections(
+                        Array<CodeSelection>(parts.size) { i ->
+                            val start = map.insertedRange(i).start
+                            CodeSelection.offsets(start + parts[i].anchor, start + parts[i].cursor)
+                        },
+                        before.primaryIndex
+                    )
+                }
+            ),
+            kind, Some(parts)
+        )
+}
+
+// History retains only the insertions from this command, never the live, moving markers.
+internal struct InsertedPair(val pair: CodePair, val start: Long, val languageRevision: Long)
+
+internal fun CodeDocument.insertedPairs(
+    input: Array<InputReplacement>?,
+    map: CodeEditMap
+): Array<InsertedPair>? {
+    val parts = input ?: return None
+    val added = ArrayList<InsertedPair>()
     for (i in 0L..<parts.size) {
-        val part = parts[i]
-        when (val skip = part.consumed) {
+        val pair = parts[i].generated ?: continue
+        added.add(InsertedPair(pair, map.insertedRange(i).start, languageRevision))
+    }
+    return if (added.size == 0L) None else Some(added.toArray())
+}
+
+internal fun CodeEditorState.installInputPairs(
+    input: Array<InputReplacement>?,
+    added: Array<InsertedPair>? = None
+) {
+    when (added) {
+        case Some(val entries) ->
+            for (entry in entries) {
+                if (entry.languageRevision != document.languageRevision) continue
+                val at = entry.start
+                generatedPairs.add(GeneratedPair(entry.pair, at, at + entry.pair.open.byteLength))
+            }
+        case None -> {}
+    }
+    val parts = input ?: return
+    for (part in parts) {
+        when (part.consumed) {
             case Some(val old) -> {
                 for (j in 0L..<generatedPairs.size)
                     if (generatedPairs[j] === old) {
@@ -57,16 +91,7 @@ private fun CodeEditorState.applyInput(
 
             case None -> {}
         }
-        when (val generated = part.generated) {
-            case Some(val p) -> {
-                val r = map.insertedRange(i)
-                generatedPairs.add(GeneratedPair(p, r.start, r.end - p.close.byteLength))
-            }
-
-            case None -> {}
-        }
     }
-    return result
 }
 
 private fun literalInput(text: String): InputReplacement = InputReplacement(

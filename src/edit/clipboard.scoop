@@ -40,7 +40,7 @@ internal fun decodeClipboard(value: String): CodeClipboardContent? {
         val array = root["parts"] ?: return None
         if (array.kind != JsonValueKind.Array || array.size == 0L) return None
         Some(CodeClipboardContent(Array<String>(array.size) { i -> array[i].asString() }, lines))
-    } catch (error: DecodingException) {
+    } catch (_: DecodingException) {
         None
     }
 }
@@ -144,7 +144,7 @@ internal fun EditorInk.copyToSystem(cut: Boolean) {
 
 internal fun EditorInk.pasteFromSystem(): Boolean {
     val clipboard = scope.nativeWindow.clipboard
-    val pieces = when (val encoded = clipboard.readText(selectionMedia)) {
+    val pieces = when (clipboard.readText(selectionMedia)) {
         case Some(val value) -> decodeClipboard(value)
         case None -> None
     }

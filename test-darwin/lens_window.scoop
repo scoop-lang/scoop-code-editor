@@ -160,7 +160,7 @@ private class LensWindow(
                                     lens.bounds.x + 15.0,
                                     lens.bounds.y + lens.bounds.height / 2.0
                                 )
-                                when (val target = editor.hitTest(p)!!) {
+                                when (editor.hitTest(p)!!) {
                                     case LineWidget(val line, val side, _) -> {
                                         assertEquals(0L, line);
                                         assertEquals(CodeZoneSide.Before, side)
@@ -169,13 +169,13 @@ private class LensWindow(
                                     else -> fail(Some("first-line CodeLens failed hit testing"))
                                 }
                                 val c = editor.caretRect(TextPosition(4L))!!
-                                when (val target = editor
+                                when (editor
                                     .hitTest(Point(c.x + 0.1, c.y + c.height / 2.0))!!
                                 ) {
                                     case Text(val pos) -> assertEquals(4L, pos.byteOffset)
                                     else -> fail(Some("body failed hit testing"))
                                 }
-                                when (val target = editor
+                                when (editor
                                     .hitTest(
                                         point(frame.gutter - 2.0, row.top + row.height / 2.0)
                                     )!!
@@ -236,7 +236,7 @@ private class LensWindow(
                                     frame.gutter + r.x + r.width / 2.0,
                                     row.top - frame.origin.y + r.y + r.height / 2.0
                                 )
-                                when (val target = editor.hitTest(location)!!) {
+                                when (editor.hitTest(location)!!) {
                                     case Inlay(val offset, _, val label) -> {
                                         assertEquals(10L, offset);
                                         assertEquals("value: ", label.label)

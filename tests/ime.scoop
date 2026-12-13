@@ -17,6 +17,26 @@ private fun commit(text: String): TextInputOperation = TextInputOperation
 @Test
 private class EditorInputTests {
     @Test
+    fun failedObserverResynchronizesTheCommittedInputBeforeTheNextBatch() {
+        val doc = CodeDocument("a")
+        val editor = CodeEditorState(doc)
+        val session = EditorInputSession(editor)
+        val bad = doc.onChange { _ -> throw IllegalStateException() }
+        session.batch([pre("拼")])
+        val failed = TextInputBatch(Some(session.state.revision), [commit("中")])
+        assertFailsWith<IllegalStateException> { session.accept(failed) }
+        bad.close()
+        assertFalse(session.applying || session.composing)
+        assertEquals(1L, session.version)
+        assertEquals("中a", session.state.surroundingText)
+        assertEquals(3L, session.state.selection.cursor)
+        assertTrue(session.accept(failed)?.acknowledgement == None)
+        session.batch([commit("!")])
+        assertEquals("中!a", doc.read(doc.lineRange(0L)))
+        assertEquals(2L, doc.version)
+    }
+
+    @Test
     fun localLineAndCrossLineSelectionUseDocumentBytes() {
         val doc = CodeDocument("一\r\nA🙂B\r\n末")
         val editor = CodeEditorState(doc)

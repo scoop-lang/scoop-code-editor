@@ -225,7 +225,7 @@ internal class LineProjection private constructor(
                 if (ch == '\t') {
                     width = tabSize - column % tabSize
                     substitutions.add(ProjectionRun(source, 1L, display, width))
-                    for (i in 0L..<width)
+                    for (_ in 0L..<width)
                         output.append(" ")
                     display += width
                 } else {

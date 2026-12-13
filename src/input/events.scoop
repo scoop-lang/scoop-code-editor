@@ -55,7 +55,12 @@ internal fun EditorInk.native(event: TextInputEvent) {
             )
                 return
             val composed = input.composing
-            val reply = input.accept(batch)
+            val reply = try {
+                input.accept(batch)
+            } catch (error: Throwable) {
+                if (!ended) restartInput()
+                throw error
+            }
             when (reply) {
                 case Some(val applied) -> {
                     publish(applied.acknowledgement, batch.origin)
@@ -67,16 +72,11 @@ internal fun EditorInk.native(event: TextInputEvent) {
                     preferredX = []
                     caretVisible = true
                     blinkReset()
-                    if (!input.composing) editor.revealRange(editor.selections.primary.range)
+                    if (!input.composing) editor.revealCursor()
                     scope.requestLayout()
                 }
 
-                case None -> {
-                    input.synchronize(true);
-                    projectionChanged = true;
-                    retiring = area.restartTextInput();
-                    scope.requestLayout()
-                }
+                case None -> cancelComposition()
             }
         }
     }
@@ -135,7 +135,7 @@ internal fun EditorInk.event(context: RoutedEventContext, event: InputEvent) {
                 updateDrag(point, frame)
                 context.consume()
             } else
-                when (val point = context.localPosition) {
+                when (context.localPosition) {
                     case Some(val p) -> diagnosticHover(p);
                     case None -> {}
                 }

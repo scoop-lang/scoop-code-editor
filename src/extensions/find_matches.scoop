@@ -12,6 +12,32 @@ public struct CodeFindOptions(
 
 internal class SearchHit(val range: Utf8Range, val groups: MatchGroups? = None)
 
+internal fun CodeEditMap.mapSearchRegions(regions: Array<Utf8Range>): Array<Utf8Range> {
+    val mapped = ArrayList<Utf8Range>()
+    for (r in regions) {
+        val start = map(r.start, CodeStickiness.Before)
+        val end = map(r.end)
+        val last = mapped.size - 1L
+        // Insertions on a shared edge belong to both regions.
+        if (last >= 0L && start < mapped[last].end)
+            mapped[last] = Utf8Range(mapped[last].start, end)
+        else
+            mapped.add(Utf8Range(start, end))
+    }
+    return mapped.toArray()
+}
+
+internal fun scalarByteOffsets(text: String, start: Long): ArrayList<Long> {
+    val offsets = ArrayList<Long>()
+    var offset = start
+    offsets.add(offset)
+    for (ch in text) {
+        offset += scalarBytes(ch)
+        offsets.add(offset)
+    }
+    return offsets
+}
+
 internal fun searchSnapshot(
     snapshot: CodeSnapshot,
     query: String,
@@ -19,49 +45,33 @@ internal fun searchSnapshot(
     scope: Array<Utf8Range>?
 ): Array<SearchHit> {
     if (query.byteLength == 0L) return []
-    val hits = ArrayList<SearchHit>()
+    val regions = scope ?: [Utf8Range(0L, snapshot.byteLength)]
     if (options.matchCase && !options.regex && !options.wholeWord) {
-        for (r in findLiteral(snapshot, query))
-            hits.add(SearchHit(r))
-    } else {
-        val literal = if (options.regex) query else Regex.escape(query)
-        val pattern = if (options.wholeWord) "(?<!\\w)(?:" + literal + ")(?!\\w)" else literal
-        val flags = if (options.matchCase)
-            setOf(RegexOption.Multiline)
-        else
-            setOf(RegexOption.IgnoreCase, RegexOption.Multiline)
-        Regex(pattern, flags)
-            .use { expr ->
-                val source = snapshot.read(Utf8Range(0L, snapshot.byteLength))
-                val offsets = ArrayList<Long>()
-                var offset = 0L
-                for (ch in source) {
-                    offsets.add(offset)
-                    offset += scalarBytes(ch)
-                }
-                offsets.add(offset)
+        val ranges = findLiteral(snapshot, query, regions)
+        return Array<SearchHit>(ranges.size) { i -> SearchHit(ranges[i]) }
+    }
+    val literal = if (options.regex) query else Regex.escape(query)
+    val pattern = if (options.wholeWord) "(?<!\\w)(?:" + literal + ")(?!\\w)" else literal
+    val flags = if (options.matchCase)
+        setOf(RegexOption.Multiline)
+    else
+        setOf(RegexOption.IgnoreCase, RegexOption.Multiline)
+    val hits = ArrayList<SearchHit>()
+    Regex(pattern, flags)
+        .use { expr ->
+            for (region in regions) {
+                val source = snapshot.read(region)
+                val offsets = scalarByteOffsets(source, region.start)
                 for (m in expr.findAll(source)) {
-                    val r = m.range
-                    hits
-                        .add(
-                            SearchHit(
-                                Utf8Range(offsets[r.start], offsets[r.endExclusive]),
-                                Some(m.groups)
-                            )
-                        )
+                    val r = Utf8Range(offsets[m.range.start], offsets[m.range.endExclusive])
+                    // Adjacent regions may both match the empty string at their shared edge.
+                    if (r.start == r.end && hits.size > 0L && hits[hits.size - 1L].range == r)
+                        continue
+                    hits.add(SearchHit(r, Some(m.groups)))
                 }
             }
-    }
-    val regions = scope ?: return hits.toArray()
-    val matches = ArrayList<SearchHit>()
-    var index = 0L
-    for (hit in hits) {
-        while (index < regions.size && regions[index].end < hit.range.end)
-            index += 1L
-        if (index == regions.size) break
-        if (regions[index].start <= hit.range.start) matches.add(hit)
-    }
-    return matches.toArray()
+        }
+    return hits.toArray()
 }
 
 internal fun SearchHit.expandReplacement(text: String, useGroups: Boolean): String {
@@ -117,7 +127,7 @@ internal fun SearchHit.expandReplacement(text: String, useGroups: Boolean): Stri
                     out.append(captures[name.toString()]?.value ?: "")
                     index = end + 1L
                     continue
-                } catch (error: IllegalArgumentException) {
+                } catch (_: IllegalArgumentException) {
                     out.append('$');
                     continue
                 }

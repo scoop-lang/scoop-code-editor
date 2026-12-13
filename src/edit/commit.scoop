@@ -5,7 +5,8 @@ internal fun CodeDocument.transact(
     expected: Long,
     edits: List<CodeEdit>,
     selectAfter: ((CodeEditMap) -> CodeSelections)?,
-    kind: CodeEditKind
+    kind: CodeEditKind,
+    input: Array<InputReplacement>? = None
 ): CodeEditResult {
     if (owner?.closed ?: false) return CodeEditResult.Invalid
     if (owner?.readOnly ?: false) return CodeEditResult.ReadOnly
@@ -20,7 +21,7 @@ internal fun CodeDocument.transact(
             case Some(val compute) -> {
                 val selected = try {
                     compute(plan.mapping)
-                } catch (error: Exception) {
+                } catch (_: Exception) {
                     return CodeEditResult.Invalid
                 }
                 val checked = normalizedSelections(plan.root, selected) ?:
@@ -40,17 +41,22 @@ internal fun CodeDocument.transact(
         }
         if (plan.mapping.changes.size == 0L) {
             when (owner) {
-                case Some(val state) ->
+                case Some(val state) -> {
+                    state.installInputPairs(input)
                     if (state.install(after!!)) {
                         history.boundary = true;
                         state.selectionEvents.emit(state.selections)
-                    };
+                    }
+                }
+
                 case None -> {}
             }
             return CodeEditResult.Unchanged
         }
-        history.record(HistoryItem(plan.mapping.changes, owner?.identity, before, after, kind))
-        commitPlan(plan, kind, owner, after)
+        val pairs = insertedPairs(input, plan.mapping)
+        history
+            .record(HistoryItem(plan.mapping.changes, owner?.identity, before, after, kind, pairs))
+        commitPlan(plan, kind, owner, after, input, pairs)
         return CodeEditResult.Applied
     } finally {
         busy = false
@@ -72,7 +78,18 @@ internal fun CodeDocument.replay(state: CodeEditorState, redo: Boolean): CodeEdi
         from.removeAt(from.size - 1L)
         to.add(entry)
         history.boundary = true
-        commitPlan(plan, if (redo) CodeEditKind.Redo else CodeEditKind.Undo, Some(state), restore)
+        val pairs = when (entry.owner) {
+            case Some(val origin) ->
+                if (redo && origin === state.identity) entry.insertedPairs else None
+            case None -> None
+        }
+        commitPlan(
+            plan,
+            if (redo) CodeEditKind.Redo else CodeEditKind.Undo,
+            Some(state),
+            restore,
+            pairs = pairs
+        )
         return CodeEditResult.Applied
     } finally {
         busy = false
@@ -83,7 +100,9 @@ private fun CodeDocument.commitPlan(
     plan: EditPlan,
     kind: CodeEditKind,
     owner: CodeEditorState?,
-    explicit: CodeSelections?
+    explicit: CodeSelections?,
+    input: Array<InputReplacement>? = None,
+    pairs: Array<InsertedPair>? = None
 ) {
     val oldVersion = version
     val changed = ArrayList<CodeEditorState>()
@@ -93,6 +112,8 @@ private fun CodeDocument.commitPlan(
     mapFoldAnchors(providedFolds, this, plan.mapping)
     decorationStore.map(plan.mapping)
     for (view in views) {
+        view.mapViewport(plan.mapping)
+        view.activeFind?.mapScope(plan.mapping)
         view.decorationStore.map(plan.mapping)
         view.mapWidgets(plan.mapping)
         view.diagnosticView.mapped(plan.mapping)
@@ -103,13 +124,17 @@ private fun CodeDocument.commitPlan(
             case Some(val active) -> active === view;
             case None -> false
         }
+        if (matching) view.installInputPairs(input, pairs)
         val requested = if (matching) explicit else None
         val next = requested ?:
             normalizedSelections(plan.root, plan.mapping.mapSelections(view.selections))!!
         if (view.install(next)) changed.add(view)
     }
-    events.emit(CodeDocumentChange(oldVersion, version, plan.mapping, kind))
+    val event = CodeDocumentChange(oldVersion, version, plan.mapping, kind)
+    var failure = events.deliver(event)
     for (view in changed) {
-        if (!view.closed) view.selectionEvents.emit(view.selections)
+        if (!view.closed) failure = view.selectionEvents.deliver(view.selections, failure)
     }
+    val error = failure ?: return
+    throw error
 }

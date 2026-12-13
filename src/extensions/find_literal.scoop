@@ -17,6 +17,12 @@ private class LiteralMatcher(val needle: Array<Byte>) {
             prefix[i] = count
         }
     }
+    internal fun scan(snapshot: CodeSnapshot, range: Utf8Range) {
+        offset = range.start
+        matched = 0L
+        snapshot.forEachChunk(range) { part -> consume(part) }
+    }
+
     internal fun consume(text: String) {
         for (byte in text.toByteArray()) {
             while (matched > 0L && needle[matched] != byte)
@@ -38,9 +44,20 @@ internal fun literalOnLine(text: String, query: String): Array<Utf8Range> {
     return matcher.ranges.toArray()
 }
 
-public fun findLiteral(snapshot: CodeSnapshot, query: String): Array<Utf8Range> {
+public fun findLiteral(snapshot: CodeSnapshot, query: String): Array<Utf8Range> = findLiteral(
+    snapshot,
+    query,
+    [Utf8Range(0L, snapshot.byteLength)]
+)
+
+internal fun findLiteral(
+    snapshot: CodeSnapshot,
+    query: String,
+    regions: Array<Utf8Range>
+): Array<Utf8Range> {
     if (query.byteLength == 0L) return []
     val matcher = LiteralMatcher(query.toByteArray())
-    snapshot.forEachChunk { part -> matcher.consume(part) }
+    for (range in regions)
+        matcher.scan(snapshot, range)
     return matcher.ranges.toArray()
 }

@@ -31,7 +31,7 @@ private class EditorWidgetWindowTests {
     }
 }
 
-private class WidgetBox(val size: Size) {
+internal class WidgetBox(val size: Size) {
     var area: InputArea? = None
     fun view(): View = element({ scope -> WidgetBoxInk(this, scope) })
 }

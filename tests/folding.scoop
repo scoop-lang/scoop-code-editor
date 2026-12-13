@@ -6,6 +6,30 @@ import scoop.window.Utf8Range
 @Test
 private class EditorFoldingTests {
     @Test
+    fun replacingAManualFoldResetsOnlyTheMatchingHeader() {
+        val e = CodeEditorState(CodeDocument("a\nb\nc\nd\ne"))
+        val f = e.folding
+        f.addManual(CodeFoldRange(0L, 2L))
+        f.addManual(CodeFoldRange(0L, 1L), false)
+        assertEquals(0L, f.collapsedRanges().size)
+        assertFalse(f.projection().hidden(1L))
+        assertTrue(f.removeManual(0L))
+        assertEquals(0L, f.collapsedRanges().size)
+        val child = CodeFoldRange(1L, 2L)
+        f.addManual(child)
+        f.addManual(CodeFoldRange(0L, 4L))
+        f.addManual(CodeFoldRange(0L, 3L), false)
+        assertEquals(1L, f.collapsedRanges().size)
+        assertEquals(child, f.collapsedRanges()[0L])
+        f.addManual(CodeFoldRange(0L, 3L))
+        assertEquals(2L, f.collapsedRanges().size)
+        f.addManual(CodeFoldRange(0L, 3L), false)
+        assertTrue(f.removeManual(0L))
+        assertEquals(child, f.collapsedRanges()[0L])
+        assertEquals(1L, f.manualRanges().size)
+    }
+
+    @Test
     fun nestedAndManualFoldsTrackChangesPerViewAndFindRevealsHiddenText() {
         val doc = CodeDocument("outer\n  inner\n    value\n  peer\nend\n")
         val left = CodeEditorState(doc)

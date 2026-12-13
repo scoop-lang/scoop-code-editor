@@ -58,7 +58,7 @@ internal fun paintGutter(target: Canvas, frame: EditorFrame, ink: EditorInk) {
             canvas.clipRect(Rect(0.0, 0.0, width, frame.size.height))
             for (row in frame.rows) {
                 val lineStyles = ink.decorationsFor(row.range)
-                when (val mark = firstMarker(row, lineStyles)) {
+                when (firstMarker(row, lineStyles)) {
                     case Some(val m) -> {
                         val level = m.style.marker!!.severity
                         canvas
@@ -76,7 +76,7 @@ internal fun paintGutter(target: Canvas, frame: EditorFrame, ink: EditorInk) {
                     case None -> {}
                 }
                 if (opt.glyphMargin)
-                    when (val glyph = lineGlyph(row, lineStyles)) {
+                    when (lineGlyph(row, lineStyles)) {
                         case Some(val g) -> paintGlyph(canvas, frame, row, g)
                         case None -> {}
                     }
@@ -151,7 +151,7 @@ internal fun drawEditor(context: SceneContext, frame: EditorFrame, ink: EditorIn
                         val decorations = ink.decorationsFor(row.range)
                         for (d in decorations)
                             if (paintsWholeLine(d, row))
-                                when (val color = d.style.wholeLine) {
+                                when (d.style.wholeLine) {
                                     case Some(val c) ->
                                         canvas
                                             .drawRect(
@@ -209,7 +209,7 @@ internal fun drawEditor(context: SceneContext, frame: EditorFrame, ink: EditorIn
                                 Point(frame.gutter - frame.origin.x, row.top - frame.origin.y)
                             )
                         for (d in decorations) {
-                            when (val detail = d.style.marker) {
+                            when (d.style.marker) {
                                 case Some(val m) -> paintMarker(canvas, frame, row, d, m);
                                 case None -> {}
                             }

@@ -7,6 +7,33 @@ import scoop.graphics.Color
 @Test
 private class BracketAndHighlightTests {
     @Test
+    fun everyScalarBoundaryOfANonRepeatingDelimiterMatchesInBothDirections() {
+        for (pair in [CodePair("begin", "end"), CodePair("开始", "到此结束")]) {
+            val doc = CodeDocument(
+                pair.open + " x " + pair.close,
+                Some(CodeLanguage(brackets = [pair]))
+            )
+            val e = CodeEditorState(doc)
+            val a = Utf8Range(0L, pair.open.byteLength)
+            val b = Utf8Range(a.end + 3L, doc.byteLength)
+            var at = a.start
+            for (ch in pair.open) {
+                assertEquals(CodeBracketMatch(a, b), e.matchingBrackets(at)!!)
+                at += scalarBytes(ch)
+            }
+            assertEquals(CodeBracketMatch(a, b), e.matchingBrackets(a.end)!!)
+            assertEquals(None, e.matchingBrackets(a.end + 1L))
+            at = b.start
+            for (ch in pair.close) {
+                assertEquals(CodeBracketMatch(b, a), e.matchingBrackets(at)!!)
+                at += scalarBytes(ch)
+            }
+            assertEquals(CodeBracketMatch(b, a), e.matchingBrackets(b.end)!!)
+            e.close()
+        }
+    }
+
+    @Test
     fun navigatesMatchingDelimitersAcrossFoldsAndSkipsNestedCommentsAndStringContents() {
         val doc = CodeDocument(
             "call({\n  \"}\" /* ], /* } */ */ (x)\n})",
