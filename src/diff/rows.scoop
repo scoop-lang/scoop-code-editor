@@ -1,0 +1,192 @@
+package scoop.ui.editor
+
+import scoop.collections.*
+import scoop.text.trim
+
+public enum CodeDiffMode {
+    Auto, SideBySide, Unified
+}
+
+public enum CodeDiffSide {
+    Original, Modified
+}
+
+internal struct LinePair(val old: Long, val fresh: Long)
+
+// Equal sections and one-sided runs use constant space, even for very large files.
+internal class DiffRun(
+    val start: Long,
+    val count: Long,
+    val old: Long,
+    val fresh: Long,
+    val block: Long,
+    val hidden: Long = 0L
+) {
+    fun source(side: CodeDiffSide): Long = if (side == CodeDiffSide.Original) old else fresh
+    fun line(side: CodeDiffSide, row: Long): Long {
+        val first = source(side)
+        return if (first < 0L || hidden > 0L) -1L else first + row - start
+    }
+}
+
+private fun similarity(a: String, b: String): Long {
+    if (a == b) return 100L
+    val x = a.toByteArray()
+    val y = b.toByteArray()
+    var start = 0L
+    while (start < x.size && start < y.size && x[start] == y[start])
+        start += 1L
+    var end = 0L
+    while (
+        end < x.size - start && end < y.size - start && x[x.size - 1L - end] == y[y.size - 1L - end]
+    )
+        end += 1L
+    return (start + end) * 200L / (x.size + y.size)
+}
+
+// Look ahead only inside small replacements. Large unrelated sections remain separate.
+internal fun alignBlock(diff: CodeDiff, block: CodeDiffBlock): Array<LinePair> {
+    val a = block.original
+    val b = block.modified
+    if (a.size == 0L || b.size == 0L) return []
+    if (a.size == 1L && b.size == 1L) return [LinePair(a.start, b.start)]
+    if (a.size +
+        b.size >
+        512L ||
+        a.bytes.end -
+        a.bytes.start +
+        b.bytes.end -
+        b.bytes.start >
+        262144L
+    )
+        return []
+    fun texts(doc: CodeSnapshot, span: CodeLineSpan): Array<String> = Array<String>(span.size) {
+        i
+        ->
+        doc.read(doc.lineRange(span.start + i)).trim()
+    }
+    val left = texts(diff.original, a)
+    val right = texts(diff.modified, b)
+    val pairs = ArrayList<LinePair>()
+    var i = 0L
+    var j = 0L
+    while (i < a.size && j < b.size) {
+        var score = 34L
+        var x = i
+        var y = j
+        for (k in 0L..<6L) {
+            if (i + k < a.size) {
+                val candidate = similarity(left[i + k], right[j]) - k * 4L
+                if (candidate > score) {
+                    x = i + k;
+                    y = j;
+                    score = candidate
+                }
+            }
+            if (k > 0L && j + k < b.size) {
+                val candidate = similarity(left[i], right[j + k]) - k * 4L
+                if (candidate > score) {
+                    x = i;
+                    y = j + k;
+                    score = candidate
+                }
+            }
+        }
+        if (score > 34L) pairs.add(LinePair(a.start + x, b.start + y))
+        i = x + 1L
+        j = y + 1L
+    }
+    return pairs.toArray()
+}
+
+internal class DiffRows(
+    val diff: CodeDiff,
+    val split: Boolean,
+    private val collapse: Boolean,
+    private val expanded: HashSet<Long>
+) {
+    private val runs = ArrayList<DiffRun>()
+    private val oldRuns = ArrayList<DiffRun>()
+    private val freshRuns = ArrayList<DiffRun>()
+    private val first = ArrayList<Long>()
+    var count = 0L
+    private fun append(n: Long, a: Long, b: Long, block: Long, hidden: Long = 0L) {
+        if (n <= 0L) return
+        val run = DiffRun(count, n, a, b, block, hidden)
+        runs.add(run)
+        if (a >= 0L) oldRuns.add(run)
+        if (b >= 0L) freshRuns.add(run)
+        count += n
+    }
+    private fun context(a: Long, b: Long, n: Long, head: Boolean, tail: Boolean) {
+        val before = if (head) 0L else 3L
+        val after = if (tail) 0L else 3L
+        val hidden = n - before - after
+        if (!collapse || hidden < 2L || head && tail || expanded.contains(a + before)) {
+            append(n, a, b, -1L)
+            return
+        }
+        append(before, a, b, -1L)
+        append(1L, a + before, b + before, -1L, hidden)
+        append(after, a + n - after, b + n - after, -1L)
+    }
+    private fun replace(i: Long) {
+        val block = diff.blocks[i]
+        val a = block.original
+        val b = block.modified
+        first.add(count)
+        if (!split) {
+            append(a.size, a.start, -1L, i)
+            append(b.size, -1L, b.start, i)
+            return
+        }
+        var x = a.start
+        var y = b.start
+        for (pair in diff.alignment[i]) {
+            append(pair.old - x, x, -1L, i)
+            append(pair.fresh - y, -1L, y, i)
+            append(1L, pair.old, pair.fresh, i)
+            x = pair.old + 1L
+            y = pair.fresh + 1L
+        }
+        append(a.end - x, x, -1L, i)
+        append(b.end - y, -1L, y, i)
+    }
+
+    init {
+        var a = 0L
+        var b = 0L
+        for (i in 0L..<diff.blocks.size) {
+            val change = diff.blocks[i]
+            context(a, b, change.original.start - a, i == 0L, false)
+            replace(i)
+            a = change.original.end
+            b = change.modified.end
+        }
+        context(a, b, diff.originalLines - a, diff.blocks.size == 0L, true)
+    }
+
+    fun blockRow(index: Long): Long = first[index]
+    fun at(row: Long): DiffRun {
+        var lo = 0L
+        var hi = runs.size
+        while (lo < hi) {
+            val mid = (lo + hi) / 2L
+            if (runs[mid].start <= row) lo = mid + 1L else hi = mid
+        }
+        return runs[lo - 1L]
+    }
+    fun row(side: CodeDiffSide, line: Long): Long {
+        val list = if (side == CodeDiffSide.Original) oldRuns else freshRuns
+        var lo = 0L
+        var hi = list.size
+        while (lo < hi) {
+            val mid = (lo + hi) / 2L
+            if (list[mid].source(side) <= line) lo = mid + 1L else hi = mid
+        }
+        if (lo == 0L) return 0L
+        val run = list[lo - 1L]
+        val offset = line - run.source(side)
+        return run.start + if (offset < run.count) offset else run.count - 1L
+    }
+}

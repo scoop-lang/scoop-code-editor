@@ -37,7 +37,7 @@ private class ViewportCommandTests {
     @Test(useProcess = true)
     fun pagingMovesByVisualRowsWithinOneWrappedParagraph() {
         val e = CodeEditorState(CodeDocument("foo bar ".repeat(200L)))
-        e.options = CodeEditorOptions(softWrap = true)
+        e.updateOptions { softWrap = true }
         runViewport(e) { stage, frame ->
             val row = frame.rows[0L]
             val cursor = e.selections.primary.cursor
@@ -80,7 +80,7 @@ private class ViewportCommandTests {
     fun pageMovementCrossesFoldsAndTallViewZonesAtThePreferredColumn() {
         val doc = CodeDocument("abcdef\nhidden\nhidden\n" + "abcdef ".repeat(100L))
         val e = CodeEditorState(doc)
-        e.options = CodeEditorOptions(softWrap = true)
+        e.updateOptions { softWrap = true }
         e.folding.addManual(CodeFoldRange(0L, 2L))
         e.addViewZone(0L, WidgetBox(Size(40.0, 100.0)).view())
         e.addViewZone(3L, CodeZoneSide.Before, WidgetBox(Size(40.0, 100.0)).view())
@@ -139,7 +139,7 @@ private class ViewportCommandTests {
     fun centeringAReverseSelectionPreservesUpstreamAffinityAtAWrap() {
         val doc = CodeDocument("a".repeat(2000L))
         val e = CodeEditorState(doc)
-        e.options = CodeEditorOptions(softWrap = true)
+        e.updateOptions { softWrap = true }
         runViewport(e) { stage, frame ->
             if (stage == 0) {
                 val row = frame.rows[0L]

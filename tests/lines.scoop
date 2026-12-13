@@ -109,7 +109,12 @@ private class EditorLineTests {
     fun indentationUsesVisualColumnsAndExplicitEolIsUndoable() {
         val doc = CodeDocument(" 中\r\n  next\rend")
         val e = CodeEditorState(doc)
-        e.options = CodeEditorOptions(tabSize = 4L, insertSpaces = true, indentSize = 2L)
+        e
+            .updateOptions {
+                tabSize = 4L
+                insertSpaces = true
+                indentSize = 2L
+            }
         e.setSelections([CodeSelection.caret(4L)])
         e.insertTab()
         assertEquals(" 中 ", doc.read(doc.lineRange(0L)))

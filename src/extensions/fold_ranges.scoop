@@ -50,7 +50,7 @@ public fun CodeDocument.setFoldingRanges(
     expectedVersion: Long,
     ranges: List<CodeFoldRange>
 ): Boolean {
-    if (expectedVersion != version || busy) return false
+    if (expectedVersion != version) return false
     val checked = ArrayList<FoldAnchor>()
     val parents = ArrayList<CodeFoldRange>()
     for (r in sortedFolds(ranges)) {

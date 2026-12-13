@@ -10,7 +10,12 @@ public enum CodeEditResult {
 }
 
 public enum CodeEditKind {
-    Command, Typing, Backspace, DeleteForward, Paste, Composition, Undo, Redo
+    Command, Typing, Backspace, DeleteForward, Paste, Composition
+}
+
+/** Only history replay can emit Undo or Redo. */
+public enum CodeEditOrigin {
+    Edit(CodeEditKind), Undo, Redo
 }
 
 public enum CodeStickiness {
@@ -23,15 +28,19 @@ public class CodeChange internal constructor(
     internal val removed: PieceNode?,
     internal val added: PieceNode?
 ) {
-    public val text: String get() = treeRead(added, Utf8Range(0L, newRange.end - newRange.start))
+    public fun readText(): String = treeRead(added, Utf8Range(0L, newRange.end - newRange.start))
 }
 
-public class CodeEditMap internal constructor(
-    public val changes: Array<CodeChange>,
+/** Input order, including unchanged replacements, exists only during selection calculation. */
+public class CodeEditContext internal constructor(
+    public val mapping: CodeEditMap,
     private val inserted: Array<Utf8Range>
 ) {
-    public fun insertedRange(index: Long): Utf8Range = inserted[index]
+    public fun rangeForInput(index: Long): Utf8Range = inserted[index]
+}
 
+/** Effective changes in ascending source order. */
+public class CodeEditMap internal constructor(public val changes: Array<CodeChange>) {
     public fun map(offset: Long, bias: CodeStickiness = CodeStickiness.After): Long {
         var low = 0L
         var high = changes.size
@@ -81,7 +90,7 @@ public class CodeDocumentChange internal constructor(
     public val oldVersion: Long,
     public val version: Long,
     public val mapping: CodeEditMap,
-    public val kind: CodeEditKind
+    public val origin: CodeEditOrigin
 ) {
     public val changes: Array<CodeChange> get() = mapping.changes
 }

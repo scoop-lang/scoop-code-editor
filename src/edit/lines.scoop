@@ -184,30 +184,24 @@ public fun CodeEditorState.editLines(cmd: CodeLineCommand): CodeEditResult {
         }
         edits.add(replacement.edit)
     }
-    return executeEdits(
-        document.version,
-        edits,
-        Some(
-            { map ->
-                val mapped = map.mapSelections(before)
-                CodeSelections(
-                    Array<CodeSelection>(before.values.size) { i ->
-                        val s = before.values[i]
-                        when (targets[i]) {
-                            case Some(val t) -> {
-                                val at = map.insertedRange(t.editIndex).start
-                                CodeSelection(
-                                    TextPosition(at + t.anchor, s.anchor.affinity),
-                                    TextPosition(at + t.cursor, s.cursor.affinity)
-                                )
-                            }
+    return executeEdits(document.version, edits) { map ->
+        val mapped = map.mapping.mapSelections(before)
+        CodeSelections(
+            Array<CodeSelection>(before.values.size) { i ->
+                val s = before.values[i]
+                when (targets[i]) {
+                    case Some(val t) -> {
+                        val at = map.rangeForInput(t.editIndex).start
+                        CodeSelection(
+                            TextPosition(at + t.anchor, s.anchor.affinity),
+                            TextPosition(at + t.cursor, s.cursor.affinity)
+                        )
+                    }
 
-                            case None -> mapped.values[i]
-                        }
-                    },
-                    before.primaryIndex
-                )
-            }
+                    case None -> mapped.values[i]
+                }
+            },
+            before.primaryIndex
         )
-    )
+    }
 }

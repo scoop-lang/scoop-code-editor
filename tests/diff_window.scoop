@@ -1,0 +1,201 @@
+package scoop.ui.editor
+
+import scoop.graphics.*
+import scoop.platform.time.MonotonicTimeSource
+import scoop.test.*
+import scoop.text.repeat
+import scoop.time.Duration
+import scoop.ui.*
+import scoop.window.*
+
+@Test
+private class DiffWindowTests {
+    @Test(useProcess = true)
+    fun compareNavigateAndResolveInAnAcceptedWindow() {
+        exerciseReviewWindow({ _ -> })
+    }
+}
+
+internal fun exerciseReviewWindow(report: (String) -> Unit) {
+    val probe = ReviewProbe(report)
+    try {
+        UiHost(
+            onRootError = { _, error -> throw error },
+            handler = { host, app, e -> probe.event(host, app, e) }
+        )
+            .use { host -> Application().run(host) }
+        assertTrue(probe.finished)
+    } finally {
+        probe.diff.close()
+        probe.merge.close()
+    }
+}
+
+private class ReviewProbe(val report: (String) -> Unit) {
+    private val common = "ab\n".repeat(100000L)
+    private val old = CodeDocument("head\none\n" + common + "end\n")
+    private val fresh = CodeDocument("head\n" + "長い行".repeat(36L) + "\nextra\n" + common + "fin\n")
+    val diff = CodeDiffState(
+        compareCode(old.snapshot(), fresh.snapshot()),
+        Some(scoopCodeLanguage())
+    )
+    val merge = CodeMergeState(
+        planCodeMerge(
+            CodeDocument("A\n").snapshot(),
+            CodeDocument("A\nleft\n").snapshot(),
+            CodeDocument("A\nright\n").snapshot()
+        )
+    )
+    val merging = state(false)
+    var finished = false
+    private var stage = 0
+    private var queued = false
+
+    fun event(host: UiHost, app: ActiveApplication, e: ApplicationEvent) {
+        when (e) {
+            case Resumed -> {
+                val window = app
+                    .createWindow(
+                        windowAttributes {
+                            title = "Code review";
+                            size = LogicalSize(950.0, 640.0)
+                        }
+                    )
+                diff.updateOptions { softWrap = true }
+                diff.mode = CodeDiffMode.SideBySide
+                val probe = this
+                report("mount")
+                host.attach(window, { scope -> ReviewRoot(probe, scope) })
+                app
+                    .setControlFlow(
+                        ControlFlow.WaitUntil(MonotonicTimeSource.now() + Duration.seconds(25L))
+                    )
+            }
+
+            case AboutToWait -> {
+                if (queued || finished) return
+                val ink = if (merging.value) merge.inputs.mounted else diff.mounted
+                val owner = ink ?: return
+                val frame = owner.current() ?: return
+                if (merging.value) {
+                    val editor = merge.resultEditor.mounted ?: return
+                    val accepted = editor.currentFrame() ?: return
+                    if (accepted.document.version != merge.resultEditor.document.version) return
+                }
+                queued = true
+                app
+                    .proxy()
+                    .post { active ->
+                        queued = false
+                        val current = owner.current() ?: return@post
+                        if (current === frame) advance(active, current)
+                    }
+            }
+
+            case NewEvents(StartCause.Deadline) -> fail(Some(f"Diff stage ${stage}"))
+            else -> {}
+        }
+    }
+    private fun advance(app: ActiveApplication, f: DiffFrame) {
+        when (stage) {
+            case 0 -> {
+                assertTrue(f.split)
+                val head = f.rows[0L]
+                val before = f.hit(Point(f.gutter + 1.0, head.top + 2.0), None)!!
+                assertEquals(CodeDiffSide.Original, before.side)
+                assertEquals(0L, before.offset)
+                val added = f.rows[2L]
+                assertTrue(added.height > head.height)
+                assertEquals(None, f.hit(Point(f.gutter + 1.0, added.top + 2.0), None))
+                assertEquals(
+                    CodeDiffSide.Modified,
+                    f.hit(Point(f.width + f.gutter + 1.0, added.top + 2.0), None)!!.side
+                )
+                report("first-frame")
+                diff.mode = CodeDiffMode.Unified
+            }
+
+            case 1 -> {
+                assertFalse(f.split)
+                val deleted = f.rows[1L]
+                val hit = f.hit(Point(f.gutter + 1.0, deleted.top + 2.0), None)!!
+                assertEquals(CodeDiffSide.Original, hit.side)
+                assertEquals(5L, hit.offset)
+                report("unified")
+                diff.select(hit.side, CodeSelection.offsets(hit.offset, 9L))
+                diff.collapseUnchanged = true
+            }
+
+            case 2 -> {
+                assertEquals("one\n", diff.selectedText())
+                val n = f.projection.row(CodeDiffSide.Original, 50L)
+                val folded = f.projection.at(n)
+                assertTrue(folded.hidden > 99990L)
+                report("fold")
+                diff.expand(folded)
+                diff.nextChange()
+            }
+
+            case 3 -> {
+                if (diff.target?.line != None) return
+                assertTrue(f.y > 0.0)
+                assertEquals(1L, f.rows[f.rows.size - 1L].run.block)
+                report("expand-and-scroll")
+                diff.updateOptions { softWrap = false }
+                diff.mode = CodeDiffMode.SideBySide
+                diff.select(CodeDiffSide.Modified, CodeSelection.caret(fresh.lineRange(1L).end))
+            }
+
+            case 4 -> {
+                if (diff.target?.line != None) return
+                assertTrue(diff.freshX > 0.0)
+                assertEquals(0.0, diff.oldX)
+                diff.replace(compareCode(CodeDocument().snapshot(), CodeDocument().snapshot()))
+            }
+
+            case 5 -> {
+                assertEquals(0L, f.rows.size)
+                merging.value = true
+            }
+
+            case 6 -> {
+                assertTrue(f.split)
+                assertEquals(1L, merge.pending)
+                assertEquals(
+                    CodeEditResult.Applied,
+                    merge.resolve(merge.current!!, CodeMergeChoice.Theirs)
+                )
+            }
+
+            case 7 -> {
+                assertEquals(0L, merge.pending)
+                assertEquals(1L, merge.resultEditor.document.version)
+                merge.resultEditor.undo()
+            }
+
+            case 8 -> {
+                assertEquals(1L, merge.pending)
+                assertEquals(2L, merge.resultEditor.document.version)
+                report("type")
+                assertEquals(CodeEditResult.Applied, merge.resultEditor.typeText("x"))
+            }
+
+            case 9 -> {
+                assertEquals(3L, merge.resultEditor.document.version)
+                report("result-frame")
+                finished = true
+                app.requestExit()
+            }
+
+            else -> fail(Some("unexpected diff stage"))
+        }
+        stage += 1
+    }
+}
+
+private class ReviewRoot(val probe: ReviewProbe, scope: ComponentScope) : Component(scope) {
+    public override fun render(): View = if (probe.merging.value)
+        codeMergeEditor(probe.merge)
+    else
+        codeDiffViewer(probe.diff)
+}

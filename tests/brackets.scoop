@@ -81,7 +81,7 @@ private class BracketAndHighlightTests {
                 ]
             )
         assertEquals(0L, doc.version)
-        e.options = CodeEditorOptions(highlightSelectionMatches = false)
+        e.updateOptions { highlightSelectionMatches = false }
         assertEquals(0L, matches.at(1L, "a a").size)
         doc.language = Some(CodeLanguage(brackets = [CodePair("(", ")")]))
         assertEquals(None, e.matchingBrackets(3L))

@@ -1,0 +1,344 @@
+package scoop.ui.editor
+
+import scoop.collections.*
+import scoop.graphics.*
+import scoop.graphics.text.*
+import scoop.ui.*
+import scoop.ui.component.*
+import scoop.window.*
+
+private fun labelNumber(n: Long, width: Long): String {
+    val value = if (n < 0L) "" else (n + 1L).toString()
+    val out = StringBuilder()
+    for (_ in value.byteLength..<width)
+        out.append(" ")
+    out.append(value)
+    return out.toString()
+}
+
+private fun breakLabel(doc: CodeDocument, line: Long): String {
+    val end = doc.lineRange(line).end
+    val br = doc.read(Utf8Range(end, doc.lineRange(line, true).end))
+    return if (br == "\r\n")
+        "CRLF"
+    else if (br == "\n") "LF" else if (br == "\r") "CR" else "No final newline"
+}
+
+private fun partner(diff: CodeDiff, block: Long, side: CodeDiffSide, n: Long): Long {
+    for (pair in diff.alignment[block]) {
+        if (side == CodeDiffSide.Original && n == pair.old) return pair.fresh
+        if (side == CodeDiffSide.Modified && n == pair.fresh) return pair.old
+    }
+    return -1L
+}
+
+internal class DiffLayout(private val ink: DiffInk) {
+    private var index = ItemExtentIndex(0L, ItemExtent.Variable(20.0))
+    private val view = ink.view
+    private var projection: DiffRows? = None
+    private var version = -1L
+    private var layoutWidth = -1.0
+    private var fontsRevision = -1L
+    private var cache = ArrayList<ShapedLine>()
+    private var oldMax = 0.0
+    private var newMax = 0.0
+    private var gutterStyle: TextStyle = textStyle()
+    private var spans = HashMap<Long, Array<CodeInlineChange>>()
+
+    fun close() {
+        for (item in cache)
+            item.release()
+        cache.clear()
+        spans.clear()
+    }
+
+    fun measure(constraints: Constraints): DiffFrame {
+        val size = constraints
+            .constrain(Size(constraints.maxWidth ?: 720.0, constraints.maxHeight ?: 380.0))
+        val opt = view.options
+        val split = view.mode ==
+            CodeDiffMode.SideBySide ||
+            view.mode ==
+            CodeDiffMode.Auto &&
+            size.width >=
+            580.0
+        val pane = if (split) size.width / 2.0 else size.width
+        val fs = opt.text.fontSize
+        val height = fs * 1.45
+        val diff = view.diff
+        val digits = (
+            if (diff.originalLines > diff.modifiedLines) diff.originalLines else diff.modifiedLines
+        )
+            .toString()
+            .byteLength
+        val gutter = (
+            if (opt.lineNumbers)
+                (if (split) digits else 2L * digits + 1L).toDouble() * fs * 0.72
+            else
+                0.0
+        ) +
+            fs *
+            2.65
+        val fonts = ink.scope.defaultFonts
+        val reset = version != view.geometry || projection?.split != Some(split)
+        val rows = if (reset) view.rows(split) else projection!!
+        val reflow = reset || layoutWidth != pane || fontsRevision != fonts.revision
+        val prev = ink.accepted
+        val scroll = view.scroll
+        var held: DiffAnchor? = None
+        if (reflow &&
+            prev?.request ==
+            Some(scroll.requestRevision) &&
+            prev!!.projection.diff ===
+            diff
+        )
+            held = prev!!.anchor()
+        if (reflow) {
+            layoutWidth = pane
+            projection = Some(rows)
+            version = view.geometry
+            fontsRevision = fonts.revision
+            index = ItemExtentIndex(rows.count, ItemExtent.Variable(height))
+            oldMax = 0.0
+            newMax = 0.0
+            gutterStyle = opt.text.copy { color = opt.gutter }
+            if (reset) spans.clear()
+        }
+        val width = positive(pane - gutter - 6.0)
+        val wrap = if (opt.softWrap) width else -1.0
+        val used = ArrayList<ShapedLine>()
+        val owned = ArrayList<ShapedLine>()
+        val measured = HashMap<Long, DiffRow>()
+        val liveSpans = HashMap<Long, Array<CodeInlineChange>>()
+        fun shape(
+            text: String,
+            style: TextStyle,
+            extent: Double,
+            runs: Array<EditorStyleRun>,
+            suffix: String
+        ): ShapedLine {
+            val value = shapeLine(
+                fonts,
+                opt,
+                cache,
+                text,
+                style,
+                extent,
+                opt.tabSize,
+                used,
+                runs,
+                suffix
+            )
+            owned.add(value)
+            return value
+        }
+        fun cell(run: DiffRun, which: CodeDiffSide, a: Long, b: Long): DiffCell {
+            val old = which == CodeDiffSide.Original
+            val line = if (old) a else b
+            val doc = view.source(which)
+            val range = doc.lineRange(line)
+            val changed = run.block >= 0L
+            val sign = if (!changed) "  " else if (old) " −" else " +"
+            val label = if (!opt.lineNumbers)
+                sign
+            else if (split)
+                labelNumber(line, digits) + sign
+            else
+                labelNumber(a, digits) + " " + labelNumber(b, digits) + sign
+            var ending = ""
+            var changes: Array<Utf8Range> = []
+            if (changed) {
+                val other = if (split) {
+                    if (old) b else a
+                } else
+                    partner(diff, run.block, which, line)
+                val end = breakLabel(doc, line)
+                if (other >= 0L) {
+                    val x = if (old) a else other
+                    val y = if (old) other else b
+                    if (breakLabel(view.original, x) != breakLabel(view.modified, y))
+                        ending = "   ⟨" + end + "⟩"
+                    val inline = liveSpans[x] ?: spans[x] ?: diff.inlineChanges(x, y)
+                    liveSpans.put(x, inline)
+                    changes = Array<Utf8Range>(inline.size) { i ->
+                        if (old) inline[i].original else inline[i].modified
+                    }
+                } else if (end == "No final newline") ending = "   ⟨" + end + "⟩"
+            }
+            val tokens = ArrayList<EditorStyleRun>()
+            for (token in doc.lineTokens(line)) {
+                val font = opt.theme.tokenStyle(token.category) ?: continue
+                tokens
+                    .add(
+                        EditorStyleRun(
+                            token.range.start,
+                            token.range.end,
+                            [RunLayer(Some(font), None)]
+                        )
+                    )
+            }
+            val body = shape(doc.read(range), opt.text, wrap, tokens.toArray(), ending)
+            val extra = body.layout.size.width - width
+            if (split && old) {
+                if (extra > oldMax) oldMax = extra
+            } else if (extra > newMax) newMax = extra
+            return DiffCell(
+                body,
+                shape(label, gutterStyle, -1.0, [], ""),
+                range,
+                changes,
+                changed,
+                which,
+                0.0
+            )
+        }
+
+        fun measureRow(n: Long): DiffRow {
+            when (measured[n]) {
+                case Some(val current) -> return current;
+                case None -> {}
+            }
+            val run = rows.at(n)
+            val a = run.line(CodeDiffSide.Original, n)
+            val b = run.line(CodeDiffSide.Modified, n)
+            val left = if (a >= 0L && (split || b < 0L))
+                Some(cell(run, CodeDiffSide.Original, a, b))
+            else
+                None
+            val right = if (b >= 0L) Some(cell(run, CodeDiffSide.Modified, a, b)) else None
+            val banner = if (run.hidden > 0L)
+                Some(
+                    shape(
+                        "↕  Show " + run.hidden.toString() + " unchanged lines",
+                        gutterStyle,
+                        -1.0,
+                        [],
+                        ""
+                    )
+                )
+            else
+                None
+            val x = left?.ink?.layout?.size?.height ?: 0.0
+            val y = right?.ink?.layout?.size?.height ?: 0.0
+            val actual = positive(banner?.layout?.size?.height ?: if (x > y) x else y)
+            val value = DiffRow(n, run, left, right, banner, actual)
+            index.record(n, actual)
+            measured.put(n, value)
+            return value
+        }
+
+        try {
+            val target = view.target
+            val anchor = held
+            val side = target?.side ?: anchor?.side ?: CodeDiffSide.Modified
+            val line = target?.line ?: anchor?.line ?: 0L
+            val pin = if (rows.count > 0L && (target?.line != None || anchor != None))
+                Some(measureRow(rows.row(side, line)))
+            else
+                None
+            val pinCell: DiffCell? = when (pin) {
+                case Some(val r) -> if (split) r.cell(side) else r.single();
+                case None -> None
+            }
+            val local = if (target?.line != None && target?.center == Some(false))
+                target!!.offset - sourceRange(diff, side, line).start
+            else
+                anchor?.offset ?: 0L
+            val caret: Rect? = when (pinCell) {
+                case Some(val c) ->
+                    if (local >= 0L && local <= c.ink.source.byteLength)
+                        c.ink.layout.caret(c.ink.display(local))
+                    else
+                        None
+                case None -> None
+            }
+            fun arrange(): ScrollLayout {
+                var adjustment: ScrollAdjustment? = None
+                when (pin) {
+                    case Some(val row) -> {
+                        val top = index.prefix(row.number) + (caret?.y ?: 0.0)
+                        val bottom = top + (caret?.height ?: row.height)
+                        val y = if (target?.center == Some(true))
+                            index.prefix(row.number) - size.height * 0.25
+                        else if (target?.line == None)
+                            top - (anchor?.y ?: 0.0)
+                        else if (top < scroll.offset.y)
+                            top
+                        else if (bottom > scroll.offset.y + size.height)
+                            bottom - size.height
+                        else
+                            scroll.offset.y
+                        adjustment = Some(
+                            ScrollAdjustment(
+                                scroll.requestRevision,
+                                Point(0.0, if (y > 0.0) y else 0.0)
+                            )
+                        )
+                    }
+
+                    case None -> {}
+                }
+                return ink.bars.layout(size, Size(size.width, index.total), adjustment)
+            }
+            val layout = measureViewportRows(
+                index,
+                size.height,
+                height,
+                { n ->
+                    measureRow(n);
+                    Unit
+                },
+                { arrange() }
+            )
+            fun origin(value: Double, limit: Double, reveal: Boolean): Double {
+                if (opt.softWrap) return 0.0
+                var next = value
+                if (reveal && target?.line != None) {
+                    val x = caret?.x ?: 0.0
+                    if (x < next) next = x
+                    if (x > next + width) next = x - width
+                }
+                return if (next > limit) limit else if (next < 0.0) 0.0 else next
+            }
+            if (split) {
+                view.oldX = origin(view.oldX, oldMax, side == CodeDiffSide.Original)
+                view.freshX = origin(view.freshX, newMax, side == CodeDiffSide.Modified)
+            } else
+                view.singleX = origin(view.singleX, newMax, true)
+            val visible = Array<DiffRow>(layout.end - layout.first) { i ->
+                val row = measured[layout.first + i]!!
+                row.top = index.prefix(row.number)
+                when (row.old) {
+                    case Some(val cell) -> cell.scrollX = if (split) view.oldX else view.singleX;
+                    case None -> {}
+                }
+                when (row.fresh) {
+                    case Some(val cell) -> cell.scrollX = if (split) view.freshX else view.singleX;
+                    case None -> {}
+                }
+                row
+            }
+            spans = liveSpans
+            return DiffFrame(
+                size,
+                layout.scroll,
+                rows,
+                version,
+                scroll.requestRevision,
+                gutter,
+                visible,
+                oldMax,
+                newMax,
+                owned
+            )
+        } catch (error: Throwable) {
+            for (line in owned)
+                line.release()
+            throw error
+        } finally {
+            for (item in cache)
+                item.release()
+            cache = used
+        }
+    }
+}

@@ -1,0 +1,135 @@
+package scoop.ui.editor
+
+import scoop.collections.*
+import scoop.test.*
+import scoop.text.repeat
+import scoop.platform.concurrent.*
+import scoop.platform.time.MonotonicTimeSource
+import scoop.time.*
+import scoop.window.Utf8Range
+
+private fun snap(text: String): CodeSnapshot = CodeDocument(text).snapshot()
+
+private class DiffQueue : Closeable {
+    private val lock = Mutex()
+    private val wake = ConditionVariable(lock)
+    private val queue = ArrayDeque<() -> Unit>()
+    fun post(task: () -> Unit): Boolean = lock
+        .withLock {
+            queue.addLast(task)
+            wake.signal()
+            true
+        }
+    fun receive(): () -> Unit {
+        val deadline = MonotonicTimeSource.now() + 15.seconds()
+        return lock
+            .withLock {
+                while (queue.size == 0L && MonotonicTimeSource.now() < deadline)
+                    wake.await(deadline - MonotonicTimeSource.now())
+                queue.removeFirstOrNone()
+            } ?:
+            fail(Some("No diff result"))
+    }
+    public override fun close() {
+        wake.dispose();
+        lock.dispose()
+    }
+}
+
+@Test
+private class DiffViewTests {
+    @Test
+    fun displayRowsAndIndependentSources() {
+        val doc = CodeDocument("a\nsend(1)\nclose()\n")
+        val d = compareCode(doc.snapshot(), snap("a\nsend(2)\nlog()\nclose()\n"))
+        doc.applyEdits(0L, [CodeEdit(Utf8Range(0L, 1L), "changed")])
+        val state = CodeDiffState(d)
+        val left = CodeDiffSide.Original
+        val right = CodeDiffSide.Modified
+        val split = state.rows(true)
+        assertEquals(4L, split.count)
+        assertEquals(-1L, split.at(2L).line(left, 2L))
+        assertEquals(3L, split.row(left, 2L))
+        assertEquals(3L, split.row(right, 3L))
+        state.select(left, CodeSelection.offsets(1L, 0L))
+        state.mode = CodeDiffMode.Unified
+        val combined = state.rows(false)
+        assertEquals(5L, combined.count)
+        assertEquals(1L, combined.row(left, 1L))
+        assertEquals(2L, combined.row(right, 1L))
+        assertEquals("a", state.selectedText())
+        state.selectSide(right)
+        assertEquals(right, state.selectionSide)
+        assertEquals(0L, state.selection.cursor.byteOffset)
+        state.select(right, CodeSelection.caret(d.modified.lineRange(2L).start))
+        state.selectSide(left)
+        assertEquals(d.blocks[0L].original.bytes.start, state.selection.cursor.byteOffset)
+        assertTrue(state.nextChange())
+        assertEquals(0L, state.currentChange)
+        state.replace(compareCode(snap(""), snap("")))
+        assertFalse(state.nextChange())
+        assertEquals(0L, state.rows(false).count)
+        state.close()
+    }
+
+    @Test
+    fun unchangedRowsAreSparseAndSelectionsExpandThem() {
+        val middle = "same\r\n".repeat(10000L)
+        val s = CodeDiffState(compareCode(snap("a\n" + middle + "b"), snap("A\n" + middle + "B")))
+        s.collapseUnchanged = true
+        val rows = s.rows(true)
+        assertEquals(9L, rows.count)
+        assertEquals(9994L, rows.at(4L).hidden)
+        assertEquals(4L, rows.row(CodeDiffSide.Modified, 5000L))
+        assertTrue(s.nextChange(true))
+        assertEquals(1L, s.currentChange)
+        val r = s.diff.modified.lineRange(5000L, true)
+        s.select(CodeDiffSide.Modified, CodeSelection.offsets(r.start, r.end))
+        assertEquals("same\r\n", s.selectedText())
+        assertEquals(10002L, s.rows(true).count)
+        s.close()
+    }
+
+    @Test
+    fun supersededAndClosedWorkersDiscardQueuedResponses() {
+        val values = ArrayList<String>()
+        val loop = DiffQueue()
+        val worker = CodeDiffWorker({ job -> loop.post(job) })
+        try {
+            val start = snap("before\n")
+            worker
+                .compare(start, snap("first\n"), { e -> throw e }) { _ ->
+                    values.add("first");
+                    Unit
+                }
+            val late = loop.receive()
+            worker
+                .compare(start, snap("second\n"), { e -> throw e }) { _ ->
+                    values.add("second");
+                    Unit
+                }
+            late()
+            loop.receive()()
+            worker
+                .merge(start, start, snap("merged"), { e -> throw e }) { plan ->
+                    values.add(plan.initial.read(Utf8Range(0L, plan.initial.byteLength)))
+                    Unit
+                }
+            loop.receive()()
+            worker
+                .compare(start, start, { e -> throw e }) { _ ->
+                    values.add("closed");
+                    Unit
+                }
+            val after = loop.receive()
+            worker.close()
+            after()
+            assertEquals(2L, values.size)
+            assertEquals("second", values[0L])
+            assertEquals("merged", values[1L])
+        } finally {
+            worker.close()
+            loop.close()
+        }
+    }
+}

@@ -1,0 +1,239 @@
+package scoop.ui.editor
+
+import scoop.graphics.Color
+import scoop.ui.*
+import scoop.window.Utf8Range
+
+public enum CodeMergeFinish {
+    Complete(CodeSnapshot), Pending(Long), Busy, Closed
+}
+
+private fun conflictsOf(plan: CodeMergePlan): ArrayList<CodeConflict> {
+    val result = ArrayList<CodeConflict>()
+    for (block in plan.blocks) {
+        if (block.kind == CodeMergeKind.Conflict) {
+            val index = result.size
+            result
+                .add(CodeConflict(index, block, Resolution(block.initialRange, None, index, false)))
+        }
+    }
+    return result
+}
+
+private fun canAppend(first: String, second: String): Boolean {
+    if (first.byteLength == 0L || second.byteLength == 0L) return false
+    val a = first.toByteArray()
+    val last = a[a.size - 1L].toInt()
+    return last == 10 || last == 13 && second.toByteArray()[0L].toInt() != 10
+}
+
+private fun compareInputs(plan: CodeMergePlan): CodeDiff {
+    val blocks = ArrayList<CodeDiffBlock>()
+    for (b in plan.blocks)
+        if (b.kind != CodeMergeKind.Identical) blocks.add(CodeDiffBlock(b.ours, b.theirs))
+    return CodeDiff(plan.ours, plan.theirs, blocks.toArray())
+}
+
+/** One editable result, with the three source snapshots held fixed for the whole session. */
+public class CodeMergeState public constructor(
+    public val plan: CodeMergePlan,
+    public val language: CodeLanguage? = None,
+    oursTitle: String = "Ours",
+    theirsTitle: String = "Theirs"
+) : Closeable {
+    private val items = conflictsOf(plan)
+    private val doc = plan.initial.asDocument(language)
+    public val resultEditor = CodeEditorState(doc)
+    public val inputs = CodeDiffState(compareInputs(plan), language, oursTitle, theirsTitle)
+    private val marks = resultEditor.decorations()
+    internal val revision = state(0L)
+    private var active = if (items.size == 0L) -1L else 0L
+    internal var closed = false
+    public val conflicts: Array<CodeConflict> get() = items.toArray()
+    public val current: CodeConflict? get() = if (active < 0L) None else Some(items[active])
+    public val pending: Long
+        get() {
+            var count = 0L
+            for (item in items)
+                if (item.choice == None) count += 1L
+            return count
+        }
+    private val busy: Boolean
+        get() {
+            if (doc.busy) return true
+            for (view in doc.views)
+                if (view.mounted?.input?.composing == Some(true)) return true
+            return false
+        }
+    init {
+        doc.merge = Some(this)
+        resultEditor.onClose { close() }
+        refresh()
+        if (active >= 0L) show(active)
+    }
+
+    private fun refresh() {
+        val highlights = ArrayList<CodeDecoration>()
+        for (item in items) {
+            if (item.value.group != item.index) continue
+            val done = item.choice != None
+            val color = if (done) Color(0.12, 0.67, 0.40) else Color(0.96, 0.58, 0.10)
+            val index = item.index
+            val glyph = CodeGutterGlyph(
+                if (done) "Resolved" else "Unresolved",
+                if (done) CodeGlyphShape.Circle else CodeGlyphShape.Diamond, color,
+                Some(
+                    { _, _ ->
+                        show(index);
+                        Unit
+                    }
+                )
+            )
+            highlights
+                .add(
+                    CodeDecoration(
+                        item.range,
+                        CodeDecorationStyle(
+                            gutter = Some(color), wholeLine = Some(
+                                color.withAlpha(if (index == active) 0.23 else 0.10)
+                            ), glyph = Some(glyph)
+                        )
+                    )
+                )
+        }
+        marks.set(highlights)
+        revision.value += 1L
+    }
+
+    public fun show(index: Long): Boolean {
+        if (closed || busy || index < 0L || index >= items.size) return false
+        active = index
+        val currentBlock = items[index].block
+        for (i in 0L..<inputs.diff.blocks.size) {
+            val b = inputs.diff.blocks[i]
+            if (b.original == currentBlock.ours && b.modified == currentBlock.theirs) {
+                inputs.showChange(i);
+                break
+            }
+        }
+        val r = items[index].range
+        resultEditor.revealRange(Utf8Range(r.start, r.start), true)
+        refresh()
+        return true
+    }
+
+    public fun nextConflict(backward: Boolean = false): Boolean {
+        if (items.size == 0L) return false
+        for (step in 1L..items.size) {
+            val n = (active + if (backward) items.size - step else step) % items.size
+            if (items[n].choice == None) return show(n)
+        }
+        return false
+    }
+
+    private fun valid(item: CodeConflict): Boolean = !closed &&
+        item.index >=
+        0L &&
+        item.index <
+        items.size &&
+        item ===
+        items[item.index]
+
+    /** None for choices that would lose a manual group or concatenate unterminated lines. */
+    public fun preview(item: CodeConflict, choice: CodeMergeChoice): String? {
+        if (!valid(item)) return None
+        if (choice == CodeMergeChoice.Manual) return Some(doc.read(item.range))
+        if (item.manualOnly) return None
+        val b = item.block
+        return when (choice) {
+            case Base -> Some(plan.base.read(b.base.bytes))
+            case Ours -> Some(plan.ours.read(b.ours.bytes))
+            case Theirs -> Some(plan.theirs.read(b.theirs.bytes))
+
+            else -> {
+                if (b.base.size != 0L) return None
+                val a = plan.ours.read(b.ours.bytes)
+                val t = plan.theirs.read(b.theirs.bytes)
+                if (choice == CodeMergeChoice.OursFirst) {
+                    if (canAppend(a, t)) Some(a + t) else None
+                } else if (canAppend(t, a)) Some(t + a) else None
+            }
+        }
+    }
+
+    public fun resolve(item: CodeConflict, choice: CodeMergeChoice): CodeEditResult {
+        if (!valid(item)) return CodeEditResult.Stale
+        if (busy) return CodeEditResult.Busy
+        if (choice == CodeMergeChoice.Manual) return confirm(item)
+        val text = preview(item, choice) ?: return CodeEditResult.Invalid
+        return decide(item, [CodeEdit(item.range, text)], Some(choice))
+    }
+
+    private fun decide(
+        item: CodeConflict,
+        edits: List<CodeEdit>,
+        choice: CodeMergeChoice?
+    ): CodeEditResult {
+        if (!valid(item)) return CodeEditResult.Stale
+        if (busy) return CodeEditResult.Busy
+        return doc
+            .transact(
+                Some(resultEditor), doc.version, edits, None, CodeEditKind.Command,
+                decision = Some(MergeDecision(item.index, choice))
+            )
+    }
+    public fun confirm(item: CodeConflict): CodeEditResult = decide(
+        item,
+        [],
+        Some(CodeMergeChoice.Manual)
+    )
+    public fun reopen(item: CodeConflict): CodeEditResult = decide(item, [], None)
+
+    internal fun changes(map: CodeEditMap, decision: MergeDecision?, kind: CodeEditKind): Array<
+        MergeStep
+    > {
+        val h = doc.history
+        val typing = kind ==
+            CodeEditKind.Typing &&
+            !h.boundary &&
+            h.undo.size >
+            0L &&
+            h.undo[h.undo.size - 1L].kind ==
+            CodeEditKind.Typing
+        return mergeSteps(items, map, decision, typing)
+    }
+
+    internal fun install(changes: Array<MergeStep>?, undo: Boolean) {
+        val steps = changes ?: return
+        if (steps.size == 0L) return
+        for (step in steps) {
+            val index = step.index
+            items[index] = CodeConflict(
+                index,
+                items[index].block,
+                if (undo) step.before else step.after
+            )
+        }
+        refresh()
+    }
+
+    public fun finish(): CodeMergeFinish {
+        if (closed || resultEditor.closed) return CodeMergeFinish.Closed
+        if (busy) return CodeMergeFinish.Busy
+        val remaining = pending
+        return if (remaining > 0L)
+            CodeMergeFinish.Pending(remaining)
+        else
+            CodeMergeFinish.Complete(doc.snapshot())
+    }
+
+    public override fun close() {
+        if (closed) return
+        closed = true
+        doc.merge = None
+        doc.history.discardDecisions()
+        inputs.close()
+        marks.close()
+        resultEditor.close()
+    }
+}

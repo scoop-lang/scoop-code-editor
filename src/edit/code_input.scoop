@@ -38,7 +38,7 @@ private fun CodeEditorState.applyInput(
                 { map ->
                     CodeSelections(
                         Array<CodeSelection>(parts.size) { i ->
-                            val start = map.insertedRange(i).start
+                            val start = map.rangeForInput(i).start
                             CodeSelection.offsets(start + parts[i].anchor, start + parts[i].cursor)
                         },
                         before.primaryIndex
@@ -54,13 +54,13 @@ internal struct InsertedPair(val pair: CodePair, val start: Long, val languageRe
 
 internal fun CodeDocument.insertedPairs(
     input: Array<InputReplacement>?,
-    map: CodeEditMap
+    ranges: Array<Utf8Range>
 ): Array<InsertedPair>? {
     val parts = input ?: return None
     val added = ArrayList<InsertedPair>()
     for (i in 0L..<parts.size) {
         val pair = parts[i].generated ?: continue
-        added.add(InsertedPair(pair, map.insertedRange(i).start, languageRevision))
+        added.add(InsertedPair(pair, ranges[i].start, languageRevision))
     }
     return if (added.size == 0L) None else Some(added.toArray())
 }

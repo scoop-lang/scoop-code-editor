@@ -51,7 +51,8 @@ private class EditorFoldingTests {
         right.replaceSelections("    extra\n")
         assertEquals(4L, left.folding.collapsedRanges()[0L].last)
         assertEquals(5L, left.folding.projection().line(1L))
-        val find = CodeFind(left, "value")
+        val find = left.find
+        find.query = "value"
         assertTrue(find.next())
         assertEquals("value", left.selectedText())
         assertEquals(0L, left.folding.collapsedRanges().size)
@@ -62,7 +63,6 @@ private class EditorFoldingTests {
         assertTrue(left.folding.projection().hidden(3L))
         assertTrue(left.folding.removeManual(3L))
         assertEquals(0L, left.folding.collapsedRanges().size)
-        find.close()
     }
 
     @Test

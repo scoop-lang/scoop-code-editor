@@ -7,8 +7,8 @@ private fun edit(a: Long, b: Long, text: String): CodeEdit = CodeEdit(Utf8Range(
 
 private fun allText(doc: CodeDocument): String = doc.read(Utf8Range(0L, doc.byteLength))
 
-private fun caretsAfter(map: CodeEditMap, count: Long): CodeSelections = CodeSelections(
-    Array<CodeSelection>(count) { i -> CodeSelection.caret(map.insertedRange(i).end) }
+private fun caretsAfter(map: CodeEditContext, count: Long): CodeSelections = CodeSelections(
+    Array<CodeSelection>(count) { i -> CodeSelection.caret(map.rangeForInput(i).end) }
 )
 
 @Test
@@ -83,17 +83,16 @@ private class EditorTransactionTests {
                 assertEquals(1L, change.version)
                 assertEquals(0L, change.changes[0L].oldRange.start)
                 assertEquals(2L, change.changes[0L].newRange.end)
-                assertEquals("字", change.changes[1L].text)
+                assertEquals("字", change.changes[1L].readText())
                 assertEquals(10L, right.selections.primary.anchor.byteOffset)
                 assertEquals(7L, right.selections.primary.cursor.byteOffset)
                 assertEquals(10L, left.selections.primary.cursor.byteOffset)
                 seen.add(change.version)
             }
         val result = left
-            .executeEdits(
-                0L, [edit(6L, 7L, "字"), edit(0L, 1L, "xy")],
-                Some({ map -> CodeSelections([CodeSelection.caret(map.insertedRange(0L).end)]) })
-            )
+            .executeEdits(0L, [edit(6L, 7L, "字"), edit(0L, 1L, "xy")]) { map ->
+                CodeSelections([CodeSelection.caret(map.rangeForInput(0L).end)])
+            }
         assertEquals(CodeEditResult.Applied, result)
         assertEquals(1L, seen.size)
         assertEquals("xy中\r\n字", allText(doc))
@@ -124,26 +123,21 @@ private class EditorTransactionTests {
         assertEquals(
             CodeEditResult.Invalid,
             state
-                .executeEdits(
-                    0L, [edit(0L, 1L, "🐈")],
-                    Some({ _ -> CodeSelections([CodeSelection.caret(1L)]) })
-                )
+                .executeEdits(0L, [edit(0L, 1L, "🐈")]) { _ ->
+                    CodeSelections([CodeSelection.caret(1L)])
+                }
         )
-        assertEquals(
-            CodeEditResult.Invalid,
-            state
-                .executeEdits(
-                    0L, [edit(0L, 1L, "x")],
-                    Some({ _ -> throw IllegalArgumentException() })
-                )
-        )
+        val problem = IllegalArgumentException(Some("failed to compute selection"))
+        val thrown = assertFailsWith<IllegalArgumentException> {
+            state.executeEdits(0L, [edit(0L, 1L, "x")]) { _ -> throw problem }
+        }
+        assertSame(problem, thrown)
         assertEquals(
             CodeEditResult.Unchanged,
             state
-                .executeEdits(
-                    0L, [edit(0L, 5L, "a中b")],
-                    Some({ m -> CodeSelections([CodeSelection.caret(m.map(4L))]) })
-                )
+                .executeEdits(0L, [edit(0L, 5L, "a中b")]) { m ->
+                    CodeSelections([CodeSelection.caret(m.mapping.map(4L))])
+                }
         )
         assertEquals(4L, state.selections.primary.cursor.byteOffset)
         assertEquals(0L, doc.version)
@@ -173,7 +167,7 @@ private class EditorTransactionTests {
         assertEquals(CodeEditResult.Applied, state.undo())
         assertEquals("abc", allText(doc))
         assertEquals(1L, seen[1L].changes.size)
-        assertEquals("ab", seen[1L].changes[0L].text)
+        assertEquals("ab", seen[1L].changes[0L].readText())
         sub.close()
         sub.close()
         state.redo()
@@ -213,12 +207,7 @@ private class EditorTransactionTests {
         for (text in ["1", "2", "3"]) {
             val edits = Array<CodeEdit>(2L) { i -> CodeEdit(view.selections.values[i].range, text) }
             val result = view
-                .executeEdits(
-                    doc.version,
-                    edits,
-                    Some({ m -> caretsAfter(m, 2L) }),
-                    CodeEditKind.Typing
-                )
+                .executeEdits(doc.version, edits, CodeEditKind.Typing) { m -> caretsAfter(m, 2L) }
             assertEquals(CodeEditResult.Applied, result)
         }
         assertEquals("a123-b123", allText(doc))
@@ -232,19 +221,16 @@ private class EditorTransactionTests {
                 edit(end - 1L, end, "")
             }
             view
-                .executeEdits(
-                    doc.version,
-                    edits,
-                    Some({ m -> caretsAfter(m, 2L) }),
-                    CodeEditKind.Backspace
-                )
+                .executeEdits(doc.version, edits, CodeEditKind.Backspace) { m ->
+                    caretsAfter(m, 2L)
+                }
         }
         assertEquals("a1-b1", allText(doc))
         view.undo()
         assertEquals("a123-b123", allText(doc))
         view.setSelections([CodeSelection.caret(0L)])
         for (_ in 0L..<2L) {
-            view.executeEdits(doc.version, [edit(0L, 1L, "")], None, CodeEditKind.DeleteForward)
+            view.executeEdits(doc.version, [edit(0L, 1L, "")], CodeEditKind.DeleteForward)
         }
         assertEquals("23-b123", allText(doc))
         view.undo()

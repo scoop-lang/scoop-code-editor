@@ -94,6 +94,8 @@ def main():
                     for shape in ("lines", "line")
                     for configuration in ("plain", "extended")
                 )
+            elif case["name"] == "measureNativeReviewWorkload":
+                selected.extend((index, case, None, None) for _ in range(3))
         elif case["ignore_reason"] in (None, "Run validation/appkit.sh on macOS") and (
             not filters or any(term in case["display_name"] for term in filters)
         ):

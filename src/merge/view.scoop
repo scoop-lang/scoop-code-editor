@@ -1,0 +1,274 @@
+package scoop.ui.editor
+
+import scoop.ui.*
+import scoop.window.Utf8Range
+import scoop.ui.component.*
+import scoop.ui.style.Insets
+import scoop.ui.style.ThemeSource
+import scoop.ui.style.read
+import scoop.ui.style.shadcn.shadcnTheme
+
+/** The host decides how to save the immutable result delivered by Finish. */
+public fun codeMergeEditor(
+    state: CodeMergeState,
+    onComplete: ((CodeSnapshot) -> Unit)? = None
+): View = component(
+    onComplete,
+    { props, scope -> MergeEditor(state, props, scope) },
+    state.inputs.key
+)
+
+private class Candidate(val conflict: CodeConflict, val choice: CodeMergeChoice, val text: String)
+
+private class CandidateView(value: Candidate, model: CodeMergeState, scope: ComponentScope) :
+    Component(scope) {
+    private val editor = scope
+        .resource { CodeEditorState(CodeDocument(value.text, model.language)) }
+    init {
+        editor.options = model.resultEditor.options
+        editor.readOnly = true
+    }
+    public override fun render(): View = codeEditor(editor)
+}
+
+private enum InputPane {
+    Both, Ours, Theirs, Base
+}
+
+private class MergeEditor(
+    val model: CodeMergeState,
+    val completed: Props<((CodeSnapshot) -> Unit)?>,
+    scope: ComponentScope
+) : Component(scope) {
+    private val themes = contextOrNone<ThemeSource>() ?: ThemeSource(shadcnTheme())
+    private val base = scope
+        .resource { CodeEditorState(model.plan.base.asDocument(model.language)) }
+    private val ours = scope.resource { CodeEditorState(model.inputs.original) }
+    private val theirs = scope.resource { CodeEditorState(model.inputs.modified) }
+    private val output = codeEditor(model.resultEditor)
+    private var pane by state(InputPane.Both)
+    private var preview: Candidate? = None
+    private var serial by state(0L)
+    private var message by state("")
+    init {
+        for (editor in [base, ours, theirs]) {
+            editor.readOnly = true
+            editor.options = model.inputs.options
+        }
+    }
+
+    private fun notice(result: CodeEditResult) {
+        message = when (result) {
+            case Applied -> ""
+            case Unchanged -> ""
+            case Stale -> "Selection changed"
+            case Invalid -> "Check the selected conflict"
+            case Busy -> "Finish text input first"
+            case ReadOnly -> "Read only"
+        }
+    }
+    private fun clear() {
+        preview = None
+        serial += 1L
+        message = ""
+    }
+    private fun selectPane(value: InputPane) {
+        clear()
+        pane = value
+        val block = model.current?.block ?: return
+        fun show(editor: CodeEditorState, span: CodeLineSpan) {
+            val offset = span.bytes.start
+            editor.revealRange(Utf8Range(offset, offset), true)
+        }
+        when (value) {
+            case Ours -> show(ours, block.ours)
+            case Theirs -> show(theirs, block.theirs)
+            case Base -> show(base, block.base)
+            case Both -> model.show(model.current!!.index)
+        }
+    }
+    private fun navigate(previous: Boolean) {
+        if (model.nextConflict(previous)) {
+            if (pane == InputPane.Both) clear() else selectPane(pane)
+        }
+    }
+    private fun finish() {
+        when (model.finish()) {
+            case Complete(val snapshot) -> {
+                message = "Complete"
+                when (completed.value) {
+                    case Some(val callback) -> callback(snapshot)
+                    case None -> message = "Result ready"
+                }
+            }
+
+            case Pending(_) -> message = "Resolve remaining conflicts"
+            case Busy -> message = "Finish text input first"
+            case Closed -> message = "Closed"
+        }
+    }
+
+    private fun choice(c: CodeConflict, option: CodeMergeChoice, label: String): View {
+        val both = option == CodeMergeChoice.OursFirst || option == CodeMergeChoice.TheirsFirst
+        val enabled = !c.manualOnly && (!both || model.preview(c, option) != None)
+        return reviewButton(label, themes, enabled, c.choice == Some(option)) {
+            clear()
+            val value = model.preview(c, option)
+            when (value) {
+                case Some(val text) -> {
+                    val afterEdit = model.resultEditor.document.read(c.range) !=
+                        model.plan.base.read(c.block.base.bytes)
+                    if (both || afterEdit) {
+                        preview = Some(Candidate(c, option, text))
+                        serial += 1L
+                    } else
+                        notice(model.resolve(c, option))
+                }
+
+                case None -> message = "Selection changed"
+            }
+        }
+    }
+
+    private fun header(item: CodeConflict?): View {
+        val t = themes
+        val s = model
+        val remaining = s.pending
+        val total = s.plan.conflictCount
+        val index = (item?.index ?: -1L) + 1L
+        val summary = if (total == 0L)
+            "No conflicts"
+        else
+            f"Conflict ${index} / ${total}    ·    ${remaining} unresolved"
+        val mode = pane
+        val previous = reviewButton("↑ Previous", t, remaining > 0L) { navigate(true) }
+        val next = reviewButton("↓ Next", t, remaining > 0L) { navigate(false) }
+        fun toggle(label: String, value: InputPane): View = reviewButton(
+            label,
+            t,
+            true,
+            mode == value
+        ) { selectPane(value) }
+        val pair = toggle("Compare", InputPane.Both)
+        val local = toggle(s.inputs.originalTitle, InputPane.Ours)
+        val incoming = toggle(s.inputs.modifiedTitle, InputPane.Theirs)
+        val ancestor = toggle("Base", InputPane.Base)
+        val complete = button("Finish", { finish() }) {
+            theme = Some(t)
+            enabled = remaining == 0L
+            size = ButtonSize.Sm
+        }
+        val info = message
+        return wrap {
+            spacing = 6.0
+            alignment = CrossAlignment.Center
+            padding = Insets(10.0, 6.0, 10.0, 6.0)
+            label(summary) { theme = Some(t) }
+            add(previous)
+            add(next)
+            add(pair)
+            add(local)
+            add(incoming)
+            add(ancestor)
+            add(complete)
+            if (info.byteLength > 0L) label(info) { theme = Some(t) }
+        }
+    }
+
+    private fun actions(c: CodeConflict): View {
+        val t = themes
+        val list = ArrayList<View>()
+        val candidate = preview
+        if (candidate?.conflict?.index != None && candidate!!.conflict === c) {
+            val value = candidate!!
+            list
+                .add(
+                    reviewButton("Apply preview", t, true, true) {
+                        clear();
+                        notice(model.resolve(c, value.choice))
+                    }
+                )
+            list.add(reviewButton("Cancel", t) { clear() })
+        } else {
+            list.add(choice(c, CodeMergeChoice.Ours, "Use ours"))
+            list.add(choice(c, CodeMergeChoice.Theirs, "Use theirs"))
+            list.add(choice(c, CodeMergeChoice.Base, "Use base"))
+            if (c.block.base.size == 0L) {
+                list.add(choice(c, CodeMergeChoice.OursFirst, "Ours + theirs"))
+                list.add(choice(c, CodeMergeChoice.TheirsFirst, "Theirs + ours"))
+            }
+            if (c.choice != None)
+                list
+                    .add(
+                        reviewButton("Reopen", t) {
+                            clear();
+                            notice(model.reopen(c))
+                        }
+                    )
+            else
+                list
+                    .add(
+                        reviewButton("Confirm edits", t) {
+                            clear();
+                            notice(model.confirm(c))
+                        }
+                    )
+        }
+        val title = if (candidate?.conflict?.index != None && candidate!!.conflict === c)
+            f"Replace bytes [${c.range.start}, ${c.range.end})"
+        else
+            "Result"
+        return wrap {
+            spacing = 4.0
+            alignment = CrossAlignment.Center
+            padding = Insets(10.0, 4.0, 10.0, 4.0)
+            label(title) { theme = Some(t) }
+            for (item in list)
+                add(item)
+        }
+    }
+
+    public override fun render(): View {
+        model.revision.value
+        val item = model.current
+        val bar = header(item)
+        val id = serial
+        val upper = when (preview) {
+            case Some(val value) ->
+                if (item?.index != None && value.conflict === item!!)
+                    component({ mount -> CandidateView(value, model, mount) }, ViewKey.Number(id))
+                else
+                    diffView(model.inputs, false)
+            case None ->
+                when (pane) {
+                    case Base -> codeEditor(base)
+                    case Ours -> codeEditor(ours)
+                    case Theirs -> codeEditor(theirs)
+                    case Both -> diffView(model.inputs, false)
+                }
+        }
+        val source = themes
+        val tools = when (item) {
+            case Some(val c) -> actions(c)
+            case None -> label("Merged result") { theme = Some(source) }
+        }
+        val body = output
+        val panel = column {
+            alignment = CrossAlignment.Stretch
+            add(bar)
+            separator { theme = Some(source) }
+            item(upper) {
+                basis = FlexBasis.Fixed(0.0);
+                grow = 1.0
+            }
+            separator { theme = Some(source) }
+            add(tools)
+            separator { theme = Some(source) }
+            item(body) {
+                basis = FlexBasis.Fixed(0.0);
+                grow = 1.25
+            }
+        }
+        return reviewPanel(panel, themes.read(scope))
+    }
+}

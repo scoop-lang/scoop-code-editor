@@ -1,0 +1,203 @@
+package scoop.ui.editor
+
+import scoop.collections.*
+import scoop.graphics.Point
+import scoop.ui.*
+import scoop.window.Utf8Range
+
+private val diffIdentity = AtomicLong(0L)
+
+internal class DiffTarget(
+    val side: CodeDiffSide,
+    val line: Long,
+    val center: Boolean,
+    val offset: Long = 0L
+)
+
+public struct CodeDiffPosition(val side: CodeDiffSide, val offset: Long)
+
+/** Read-only comparison state. Selection and copying always use one source snapshot. */
+public class CodeDiffState public constructor(
+    initial: CodeDiff,
+    public val language: CodeLanguage? = None,
+    public val originalTitle: String = "Original",
+    public val modifiedTitle: String = "Modified"
+) : Closeable {
+    internal val key = ViewKey.Number(diffIdentity.fetchAdd(1L))
+    internal val revision = state(0L)
+    internal var mounted: DiffInk? = None
+    internal var closed = false
+    internal var target: DiffTarget? = None
+    internal var geometry = 0L
+    internal val expanded = HashSet<Long>()
+    private var comparison = initial
+    public val diff: CodeDiff get() = comparison
+    internal var original = initial.original.asDocument(language)
+    internal var modified = initial.modified.asDocument(language)
+    public val scroll = ScrollState()
+    internal var oldX = 0.0
+    internal var freshX = 0.0
+    internal var singleX = 0.0
+    private var cursor = if (initial.blocks.size == 0L) -1L else 0L
+    public val currentChange: Long get() = cursor
+    private var side = CodeDiffSide.Modified
+    public val selectionSide: CodeDiffSide get() = side
+    private var selected = CodeSelection.caret(0L)
+    public val selection: CodeSelection get() = selected
+    private var layout = CodeDiffMode.Auto
+    public var mode: CodeDiffMode
+        get() = layout
+        set(value) {
+            if (layout == value) return
+            layout = value
+            invalidate()
+        }
+    private var compact = false
+    public var collapseUnchanged: Boolean
+        get() = compact
+        set(value) {
+            if (compact == value) return
+            compact = value
+            expanded.clear()
+            invalidate()
+        }
+    private var settings = codeEditorOptions()
+    public var options: CodeEditorOptions
+        get() = settings
+        set(value) {
+            val old = settings
+            if (old === value) return
+            settings = value
+            if (!old.sameLayout(value))
+                invalidate()
+            else if (!old.samePaint(value)) mounted?.scope?.requestFrame()
+        }
+
+    public fun updateOptions(configure: CodeEditorOptionsBuilder.() -> Unit) {
+        options = options.copy(configure)
+    }
+
+    internal fun source(which: CodeDiffSide): CodeDocument = if (which == CodeDiffSide.Original)
+        original
+    else
+        modified
+    internal fun rows(split: Boolean): DiffRows = DiffRows(diff, split, compact, expanded)
+    internal fun expand(run: DiffRun) {
+        if (run.hidden == 0L) return
+        expanded.add(run.old)
+        invalidate()
+    }
+    private fun invalidate() {
+        geometry += 1L
+        revision.value += 1L
+        mounted?.changed()
+    }
+    public fun replace(value: CodeDiff) {
+        if (closed || value === comparison) return
+        comparison = value
+        original = value.original.asDocument(language)
+        modified = value.modified.asDocument(language)
+        expanded.clear()
+        cursor = if (value.blocks.size == 0L) -1L else 0L
+        selected = CodeSelection.caret(0L)
+        side = CodeDiffSide.Modified
+        target = None
+        oldX = 0.0
+        freshX = 0.0
+        singleX = 0.0
+        invalidate()
+    }
+
+    public fun showChange(index: Long): Boolean {
+        if (closed || index < 0L || index >= diff.blocks.size) return false
+        cursor = index
+        val block = diff.blocks[index]
+        val isOld = block.original.size > 0L
+        target = Some(
+            DiffTarget(
+                if (isOld) CodeDiffSide.Original else CodeDiffSide.Modified,
+                if (isOld) block.original.start else block.modified.start, true
+            )
+        )
+        revision.value += 1L
+        mounted?.changed()
+        return true
+    }
+    public fun nextChange(backward: Boolean = false): Boolean {
+        val count = diff.blocks.size
+        if (count == 0L) return false
+        return showChange((cursor + if (backward) count - 1L else 1L) % count)
+    }
+
+    /** Move the caret to the paired source line, or to this block's insertion point. */
+    public fun selectSide(which: CodeDiffSide) {
+        if (closed || which == side) return
+        val pos = source(side).positionAt(selected.cursor.byteOffset)
+        val projection = rows(true)
+        val doc = source(which)
+        var offset = 0L
+        if (projection.count > 0L) {
+            val row = projection.row(side, pos.line)
+            val run = projection.at(row)
+            val line = run.line(which, row)
+            if (line >= 0L) {
+                val range = doc.lineRange(line)
+                offset = range.start
+                if (run.block < 0L && pos.column <= range.end - range.start) offset += pos.column
+            } else if (run.block >= 0L) {
+                val b = diff.blocks[run.block]
+                offset = if (which == CodeDiffSide.Original)
+                    b.original.bytes.start
+                else
+                    b.modified.bytes.start
+            } else
+                offset = doc.lineRange(run.source(which)).start
+        }
+        select(which, CodeSelection.caret(offset))
+    }
+
+    public fun select(which: CodeDiffSide, value: CodeSelection, reveal: Boolean = true) {
+        val doc = source(which)
+        if (!validRange(doc.root, value.range))
+            throw IllegalArgumentException(Some("invalid diff selection"))
+        val switched = which != side
+        selected = value
+        side = which
+        if (switched) revision.value += 1L
+        val offset = value.cursor.byteOffset
+        val line = doc.positionAt(offset).line
+        target = if (reveal) Some(DiffTarget(side, line, false, offset)) else None
+        if (compact) {
+            val projection = (mounted?.current() ?: None)?.projection ?: rows(true)
+            if (projection.count > 0L) {
+                val a = projection.row(side, doc.positionAt(value.range.start).line)
+                val b = projection.row(side, doc.positionAt(value.range.end).line)
+                var at = a
+                var dirty = false
+                while (at <= b) {
+                    val run = projection.at(at)
+                    if (run.hidden > 0L) {
+                        expanded.add(run.old);
+                        dirty = true
+                    }
+                    at = run.start + run.count
+                }
+                if (dirty) geometry += 1L
+            }
+        }
+        mounted?.changed()
+    }
+    public fun selectedText(): String = source(side).read(selected.range)
+    public fun requestFocus(): Boolean = mounted?.focus?.handle?.requestFocus() ?: false
+    public fun hitTest(windowPoint: Point): CodeDiffPosition? {
+        val ink = mounted ?: return None
+        val point = ink.area.toLocal(windowPoint) ?: return None
+        val frame = ink.current() ?: return None;
+        return frame.hit(point, None)
+    }
+    public override fun close() {
+        if (closed) return
+        closed = true
+        mounted?.stateClosed()
+    }
+}

@@ -34,12 +34,13 @@ private class FoldWindow(val mouse: FunPtr<(Ptr<Unit>, Int, Double, Double, Int,
     private var glyphClicks = 0
     private val lens = left.codeLenses()
     init {
-        left.options = CodeEditorOptions(
-            whitespace = CodeWhitespace.All,
-            indentGuides = true,
-            rulers = [4L, 12L],
-            showControlCharacters = true
-        )
+        left
+            .updateOptions {
+                whitespace = CodeWhitespace.All
+                indentGuides = true
+                rulers = [4L, 12L]
+                showControlCharacters = true
+            }
         val glyph = CodeGutterGlyph(
             "Toggle breakpoint",
             CodeGlyphShape.Diamond,
@@ -180,10 +181,11 @@ private class FoldWindow(val mouse: FunPtr<(Ptr<Unit>, Int, Double, Double, Int,
                             case 3 -> {
                                 if (frame.folds.hidden(3L)) return@post
                                 assertTrue(left.folding.fold(0L, true))
-                                val find = CodeFind(left, "body")
+                                val find = left.find
+                                find.query = "body"
                                 assertTrue(find.next())
                                 assertEquals("body", left.selectedText())
-                                find.close()
+                                find.query = ""
                             }
 
                             case 4 -> {

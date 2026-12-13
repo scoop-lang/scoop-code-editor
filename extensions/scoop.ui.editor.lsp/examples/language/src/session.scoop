@@ -73,8 +73,8 @@ internal class LanguageSession(post: (() -> Unit) -> Boolean) : Closeable {
     private var closing = false
 
     init {
-        left.options = CodeEditorOptions(theme = lightCodeTheme())
-        right.options = CodeEditorOptions(theme = darkCodeTheme())
+        left.updateOptions { theme = lightCodeTheme() }
+        right.updateOptions { theme = darkCodeTheme() }
         left.setSelections([CodeSelection.caret(document.lineRange(7L).start + 19L)])
     }
 

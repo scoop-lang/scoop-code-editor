@@ -10,7 +10,9 @@ internal class HistoryItem(
     val before: CodeSelections?,
     val after: CodeSelections?,
     val kind: CodeEditKind,
-    val insertedPairs: Array<InsertedPair>? = None
+    val textRevision: Long,
+    val insertedPairs: Array<InsertedPair>? = None,
+    val resolutions: Array<MergeStep>? = None
 )
 
 internal fun inverseChanges(changes: Array<CodeChange>): Array<CodeChange> {
@@ -96,7 +98,16 @@ private fun mergeHistory(a: HistoryItem, b: HistoryItem): HistoryItem? {
         delta += length - (old.end - old.start)
     }
     return Some(
-        HistoryItem(combined.toArray(), a.owner, a.before, b.after, a.kind, b.insertedPairs)
+        HistoryItem(
+            combined.toArray(),
+            a.owner,
+            a.before,
+            b.after,
+            a.kind,
+            b.textRevision,
+            b.insertedPairs,
+            joinResolutions(a.resolutions, b.resolutions)
+        )
     )
 }
 
@@ -104,6 +115,45 @@ internal class EditHistory {
     internal val undo = ArrayList<HistoryItem>()
     internal val redo = ArrayList<HistoryItem>()
     internal var boundary = true
+    private var baseRevision = 0L
+    private var savedRevision = 0L
+
+    // A merge confirmation without an edit does not change the file on disk.
+    private fun textRevision(): Long {
+        var i = undo.size
+        while (i > 0L) {
+            i -= 1L
+            if (undo[i].changes.size != 0L) return undo[i].textRevision
+        }
+        return baseRevision
+    }
+
+    internal val isModified: Boolean get() = textRevision() != savedRevision
+    internal fun markSaved() {
+        savedRevision = textRevision()
+        boundary = true
+    }
+
+    internal fun clear() {
+        baseRevision = textRevision()
+        undo.clear()
+        redo.clear()
+        boundary = true
+    }
+
+    // Other views of a detached result can still replay its text history.
+    internal fun discardDecisions() {
+        fun remove(items: ArrayList<HistoryItem>) {
+            var i = items.size
+            while (i > 0L) {
+                i -= 1L
+                if (items[i].changes.size == 0L) items.removeAt(i)
+            }
+        }
+        remove(undo)
+        remove(redo)
+        boundary = true
+    }
 
     internal fun record(item: HistoryItem) {
         redo.clear()

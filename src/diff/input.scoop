@@ -1,0 +1,239 @@
+package scoop.ui.editor
+
+import scoop.graphics.*
+import scoop.graphics.text.TextPosition
+import scoop.surface.*
+import scoop.text.replace
+import scoop.ui.*
+import scoop.window.*
+
+private fun DiffInk.move(direction: TextMovement, extend: Boolean): Boolean {
+    val side = view.selectionSide
+    val doc = view.source(side)
+    val selection = view.selection
+    val pos = selection.cursor.byteOffset
+    val source = doc.positionAt(pos)
+    val line = source.line
+    val offset = when {
+        direction == TextMovement.Left || direction == TextMovement.Backward ->
+            if (!extend && selection.range.start != selection.range.end)
+                selection.range.start
+            else
+                adjacentGrapheme(doc, pos, false)
+        direction == TextMovement.Right || direction == TextMovement.Forward ->
+            if (!extend && selection.range.start != selection.range.end)
+                selection.range.end
+            else
+                adjacentGrapheme(doc, pos, true)
+        direction == TextMovement.DocumentStart -> 0L
+        direction == TextMovement.DocumentEnd -> doc.byteLength
+        direction == TextMovement.LineStart || direction == TextMovement.LineLeft ->
+            doc.lineRange(line).start
+        direction == TextMovement.LineEnd || direction == TextMovement.LineRight ->
+            doc.lineRange(line).end
+
+        direction ==
+            TextMovement.Up ||
+            direction ==
+            TextMovement.Down ||
+            direction ==
+            TextMovement.PageUp ||
+            direction ==
+            TextMovement.PageDown -> {
+            val step = if (direction == TextMovement.PageDown || direction == TextMovement.PageUp)
+                (view.scroll.viewport.height / (view.options.text.fontSize * 1.45)).toLong() + 1L
+            else
+                1L
+            val to = if (direction == TextMovement.Up || direction == TextMovement.PageUp)
+                line - step
+            else
+                line + step
+            if (to < 0L)
+                0L
+            else if (to >= doc.lineCount)
+                doc.byteLength
+            else {
+                val r = doc.lineRange(to)
+                var x = if (r.start + source.column > r.end) r.end else r.start + source.column
+                while (x > r.start && !scalarBoundary(doc.root, x))
+                    x -= 1L
+                x
+            }
+        }
+
+        else -> return false
+    }
+    view
+        .select(
+            side,
+            CodeSelection.offsets(if (extend) selection.anchor.byteOffset else offset, offset)
+        )
+    return true
+}
+
+private fun DiffInk.command(cmd: TextEditCommand): Boolean {
+    when (cmd) {
+        case SelectAll ->
+            view
+                .select(
+                    view.selectionSide,
+                    CodeSelection.offsets(0L, view.source(view.selectionSide).byteLength),
+                    false
+                )
+
+        case Copy -> {
+            val item = CodeClipboardContent([view.selectedText()])
+            if (item.text.byteLength > 0L)
+                scope
+                    .nativeWindow
+                    .clipboard
+                    .writeTexts(
+                        [
+                            ClipboardText("text/plain", item.text.replace("\u{0}", "\u{fffd}")),
+                            ClipboardText(selectionMedia, item.encoded())
+                        ]
+                    )
+        }
+
+        case Move(val direction, val extend) -> return move(direction, extend)
+        else -> return false
+    }
+    return true
+}
+
+private fun DiffInk.key(key: KeyEvent): Boolean {
+    for (cmd in key.textCommands)
+        if (command(cmd)) return true
+    val mods = key.modifiers
+    val code = key.physicalKey
+    if (code == PhysicalKey.Code(KeyCode.F6)) {
+        view
+            .selectSide(
+                if (view.selectionSide == CodeDiffSide.Modified)
+                    CodeDiffSide.Original
+                else
+                    CodeDiffSide.Modified
+            )
+        return true
+    }
+    if (code == PhysicalKey.Code(KeyCode.F7)) return view.nextChange(mods.shift)
+    if (mods.control || mods.superKey) {
+        if (code == PhysicalKey.Code(KeyCode.KeyC)) return command(TextEditCommand.Copy)
+        if (code == PhysicalKey.Code(KeyCode.KeyA)) return command(TextEditCommand.SelectAll)
+        return false
+    }
+    val dir = when (code) {
+        case PhysicalKey.Code(KeyCode.ArrowLeft) -> TextMovement.Left
+        case PhysicalKey.Code(KeyCode.ArrowRight) -> TextMovement.Right
+        case PhysicalKey.Code(KeyCode.ArrowUp) -> TextMovement.Up
+        case PhysicalKey.Code(KeyCode.ArrowDown) -> TextMovement.Down
+        case PhysicalKey.Code(KeyCode.Home) -> TextMovement.LineStart
+        case PhysicalKey.Code(KeyCode.End) -> TextMovement.LineEnd
+        case PhysicalKey.Code(KeyCode.PageDown) -> TextMovement.PageDown
+        case PhysicalKey.Code(KeyCode.PageUp) -> TextMovement.PageUp
+        else -> return false
+    }
+    return move(dir, mods.shift)
+}
+
+private fun DiffInk.horizontal(frame: DiffFrame, old: Boolean, delta: Double): Point {
+    val initial = if (!frame.split) view.singleX else if (old) view.oldX else view.freshX
+    val max = if (old) frame.oldMax else frame.newMax
+    val desired = initial - delta
+    val x = if (desired < 0.0) 0.0 else if (desired > max) max else desired
+    if (!frame.split) view.singleX = x else if (old) view.oldX = x else view.freshX = x
+    if (x != initial) scope.requestLayout()
+    return Point(initial - x, 0.0)
+}
+
+internal fun DiffInk.input(context: RoutedEventContext, event: InputEvent) {
+    if (view.closed || !scope.isMounted) return
+    if (context.phase == RoutedPhase.Notification) {
+        when (event) {
+            case FocusChanged(val focused) -> {
+                if (!focused) dragging = false;
+                scope.requestFrame()
+            }
+
+            case Pointer(InputPointerEvent.Cancelled(_, _)) -> dragging = false
+            else -> {}
+        }
+        return
+    }
+    if (context.phase != RoutedPhase.Default) return
+    val frame = current() ?: return
+    when (event) {
+        case Pointer(InputPointerEvent.Wheel(_, _, val phase, val momentum)) -> {
+            val step = view.options.text.fontSize
+            val old = frame.split && (context.localPosition?.x ?: 0.0) < frame.width
+            if (!view.options.softWrap)
+                context.consumeScroll(step) { amount -> horizontal(frame, old, amount.x) }
+            viewport
+                .consumeScroll(
+                    context,
+                    step,
+                    ScrollAxes.Vertical,
+                    phase = phase,
+                    momentumPhase = momentum
+                )
+        }
+
+        case Pointer(
+            InputPointerEvent.Button(val pointer, MouseButton.Left, val button, val clicks)
+        ) -> {
+            if (button == ElementState.Pressed) {
+                val point = context.localPosition ?: return
+                val row = frame.at(point.y) ?: return
+                if (row.run.hidden > 0L)
+                    view.expand(row.run)
+                else {
+                    val hit = frame.hit(point, None) ?: return
+                    if (row.run.block >= 0L && view.currentChange != row.run.block)
+                        view.showChange(row.run.block)
+                    val doc = view.source(hit.side)
+                    val range = if (clicks >= 3)
+                        doc.lineRange(doc.positionAt(hit.offset).line, true)
+                    else if (clicks == 2)
+                        doc.wordRangeAt(hit.offset)
+                    else
+                        Utf8Range(hit.offset, hit.offset)
+                    val anchor = if (pointer.state.modifiers.shift && hit.side == view.selectionSide
+                    )
+                        view.selection.anchor.byteOffset
+                    else
+                        range.start
+                    view.select(hit.side, CodeSelection.offsets(anchor, range.end), false)
+                    dragging = true
+                }
+            } else
+                dragging = false
+            context.consume()
+        }
+
+        case Pointer(InputPointerEvent.Moved(_)) ->
+            if (dragging) {
+                val point = context.localPosition ?: return
+                val row = frame.at(point.y)
+                if (row?.run?.hidden != None && row!!.run.hidden > 0L)
+                    view.expand(row!!.run)
+                else {
+                    val hit = frame.hit(point, Some(view.selectionSide)) ?: return
+                    view
+                        .select(
+                            hit.side,
+                            CodeSelection(view.selection.anchor, TextPosition(hit.offset)),
+                            false
+                        )
+                }
+                context.consume()
+            }
+        case TextCommand(val cmd) -> if (command(cmd)) context.consume()
+
+        case Keyboard(val k) -> {
+            if (area.isFocusActive && k.state == ElementState.Pressed && !k.synthetic && key(k))
+                context.consume()
+        }
+
+        else -> {}
+    }
+}

@@ -1,0 +1,103 @@
+package scoop.ui.editor
+
+import scoop.test.*
+import scoop.text.repeat
+import scoop.window.Utf8Range
+
+private fun sequence(code: Long): String {
+    val value = StringBuilder()
+    var k = code
+    while (k > 1L) {
+        value.append(if (k % 2L == 0L) "a\n" else "b\n")
+        k /= 2L
+    }
+    return value.toString()
+}
+
+// Independent shortest insert/delete distance for small repeated sequences.
+private fun distance(a: String, b: String): Long {
+    val left = a.toByteArray()
+    val right = b.toByteArray()
+    val row = MutableArray<Long>(right.size / 2L + 1L) { i -> i }
+    for (i in 1L..(left.size / 2L)) {
+        var previous = row[0L]
+        row[0L] = i
+        for (j in 1L..(right.size / 2L)) {
+            val above = row[j]
+            row[j] = if (left[2L * i - 2L] == right[2L * j - 2L])
+                previous
+            else if (row[j - 1L] < above) row[j - 1L] + 1L else above + 1L
+            previous = above
+        }
+    }
+    return row[row.size - 1L]
+}
+
+private fun verifyDiff(a: String, b: String): CodeDiff {
+    val left = CodeDocument(a)
+    val right = CodeDocument(b)
+    val d = compareCode(left.snapshot(), right.snapshot())
+    val forward = ArrayList<CodeEdit>()
+    val reverse = ArrayList<CodeEdit>()
+    for (block in d.blocks) {
+        forward.add(CodeEdit(block.original.bytes, right.read(block.modified.bytes)))
+        reverse.add(CodeEdit(block.modified.bytes, left.read(block.original.bytes)))
+    }
+    left.applyEdits(0L, forward)
+    right.applyEdits(0L, reverse)
+    assertEquals(b, left.read(Utf8Range(0L, left.byteLength)))
+    assertEquals(a, right.read(Utf8Range(0L, right.byteLength)))
+    return d
+}
+
+@Test
+private class DiffAlgorithmTests {
+    @Test
+    fun allShortBinarySequencesAreMinimalAndInvertible() {
+        for (i in 1L..<64L)
+            for (j in 1L..<64L) {
+                val a = sequence(i)
+                val b = sequence(j)
+                val d = verifyDiff(a, b)
+                assertEquals(distance(a, b), d.removed + d.added)
+            }
+    }
+    @Test
+    fun lineEndingsAndEmptyInputs() {
+        assertEquals(0L, verifyDiff("", "").originalLines)
+        assertEquals(1L, verifyDiff("", "\r\n").modifiedLines)
+        assertEquals(1L, verifyDiff("x", "x\n").removed)
+        assertEquals(3L, verifyDiff("a\rb\r\nc\n", "a\nb\r\nc").originalLines)
+        val long = StringBuilder()
+        for (_ in 0L..<4095L)
+            long.append("a")
+        val prefix = long.toString() + "\r\n"
+        val d = verifyDiff(prefix + "中\n", prefix + "字\n!\n")
+        assertEquals(Utf8Range(4097L, 4101L), d.blocks[0L].original.bytes)
+        assertEquals(Utf8Range(4097L, 4103L), d.blocks[0L].modified.bytes)
+    }
+    @Test
+    fun sparseRepeatedDisjointAndVeryLongLines() {
+        val half = "ab\n".repeat(50000L)
+        val sparse = verifyDiff(half + "x\n" + half, half + "y\n" + half)
+        assertEquals(1L, sparse.blocks.size)
+        assertEquals(50000L, sparse.blocks[0L].original.start)
+        val replaced = verifyDiff(half + half, "cd\n".repeat(100000L))
+        assertEquals(100000L, replaced.added)
+        assertEquals(100000L, replaced.removed)
+        val prefix = "一".repeat(100000L)
+        val single = verifyDiff(prefix + "á", prefix + "à")
+        assertEquals(Utf8Range(300000L, 300003L), single.inlineChanges(0L, 0L)[0L].original)
+        val unrelated = verifyDiff(prefix, "二".repeat(100000L))
+        assertEquals(Utf8Range(0L, 300000L), unrelated.inlineChanges(0L, 0L)[0L].modified)
+    }
+    @Test
+    fun graphemesUseDocumentBytes() {
+        val d = verifyDiff("a\r\n中é x👩‍💻!\n", "a\r\n中è x🙂!\n")
+        val spans = d.inlineChanges(1L, 1L)
+        assertEquals(2L, spans.size)
+        assertEquals("é", d.original.read(spans[0L].original))
+        assertEquals("👩‍💻", d.original.read(spans[1L].original))
+        assertEquals("🙂", d.modified.read(spans[1L].modified))
+    }
+}

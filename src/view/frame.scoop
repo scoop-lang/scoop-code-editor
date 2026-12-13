@@ -110,7 +110,7 @@ internal class ScreenRow(
 internal class EditorFrame(
     val document: CodeSnapshot,
     val inputRevision: Long,
-    val options: CodeEditorOptions,
+    var options: CodeEditorOptions,
     val scroll: ScrollLayout,
     val size: Size,
     val gutter: Double,

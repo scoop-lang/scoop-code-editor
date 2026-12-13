@@ -1,0 +1,106 @@
+package scoop.ui.editor
+
+import scoop.graphics.*
+import scoop.graphics.text.*
+import scoop.ui.*
+import scoop.window.Utf8Range
+
+internal class DiffCell(
+    val ink: ShapedLine,
+    val label: ShapedLine,
+    val range: Utf8Range,
+    val highlights: Array<Utf8Range>,
+    val changed: Boolean,
+    val side: CodeDiffSide,
+    var scrollX: Double
+)
+
+internal class DiffRow(
+    val number: Long,
+    val run: DiffRun,
+    val old: DiffCell?,
+    val fresh: DiffCell?,
+    val banner: ShapedLine?,
+    val height: Double
+) {
+    var top = 0.0
+    fun single(): DiffCell? = if (fresh?.range != None) fresh else old
+    fun cell(which: CodeDiffSide): DiffCell? = if (which == CodeDiffSide.Original) old else fresh
+}
+
+internal class DiffFrame(
+    val size: Size,
+    val scroll: ScrollLayout,
+    val projection: DiffRows,
+    val version: Long,
+    val request: ULong,
+    val gutter: Double,
+    val rows: Array<DiffRow>,
+    val oldMax: Double,
+    val newMax: Double,
+    private val lines: ArrayList<ShapedLine>
+) {
+    val split: Boolean get() = projection.split
+    val width: Double get() = if (split) size.width / 2.0 else size.width
+    val y: Double get() = scroll.presentationOffset.y
+    private var refs = 1L
+    fun retain(): DiffFrame {
+        refs += 1L;
+        return this
+    }
+    fun release() {
+        refs -= 1L
+        if (refs == 0L)
+            for (line in lines)
+                line.release()
+    }
+    fun at(localY: Double): DiffRow? {
+        val y = localY + this.y
+        for (row in rows)
+            if (row.top <= y && y < row.top + row.height) return Some(row)
+        return None
+    }
+    fun hit(point: Point, lock: CodeDiffSide?): CodeDiffPosition? {
+        if (point.x < 0.0 || point.y < 0.0 || point.x >= size.width || point.y >= size.height)
+            return None
+        val row = at(point.y) ?: return None
+        if (row.run.hidden > 0L) return None
+        val which = lock ?:
+            if (split) {
+                if (point.x < width) CodeDiffSide.Original else CodeDiffSide.Modified
+            } else if (row.fresh?.range == None) CodeDiffSide.Original else CodeDiffSide.Modified
+        val line = row.run.line(which, row.number)
+        if (line < 0L) return None
+        val cell = if (split) row.cell(which) else row.single()
+        val shown = cell ?: return None
+        val dy = point.y + y - row.top
+        if (dy >= shown.ink.layout.size.height && lock == None) return None
+        val x = if (split && which == CodeDiffSide.Modified) width else 0.0
+        val pos = shown.ink.layout.hitTest(Point(point.x - x - gutter + shown.scrollX, dy))
+        val offset = shown.ink.projection.sourceOffset(pos.byteOffset)
+        val doc = if (which == CodeDiffSide.Original)
+            projection.diff.original
+        else
+            projection.diff.modified
+        return Some(CodeDiffPosition(which, doc.lineRange(line).start + offset))
+    }
+    fun anchor(): DiffAnchor? {
+        val row = at(0.0) ?: return None
+        val side = if (row.run.fresh >= 0L) CodeDiffSide.Modified else CodeDiffSide.Original
+        val line = if (row.run.hidden > 0L) row.run.source(side) else row.run.line(side, row.number)
+        val cell = row.cell(side) ?: return Some(DiffAnchor(side, line, 0L, row.top - y))
+        val hit = cell.ink.layout.hitTest(Point(0.0, y - row.top))
+        val offset = cell.ink.projection.sourceOffset(hit.byteOffset)
+        val rect = cell.ink.layout.caret(hit)
+        return Some(DiffAnchor(side, line, offset, row.top - y + (rect?.y ?: 0.0)))
+    }
+}
+
+internal struct DiffAnchor(val side: CodeDiffSide, val line: Long, val offset: Long, val y: Double)
+
+internal fun sourceRange(diff: CodeDiff, which: CodeDiffSide, line: Long): Utf8Range = if (which ==
+    CodeDiffSide.Original
+)
+    diff.original.lineRange(line)
+else
+    diff.modified.lineRange(line)

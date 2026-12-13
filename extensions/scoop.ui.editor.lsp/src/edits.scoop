@@ -40,7 +40,7 @@ internal fun changesFor(
         val b = old.lspPosition(last.oldRange.end, encoding) ?:
             return replaceAll(old, current, encoding)
         val text = if (first === last)
-            first.text
+            first.readText()
         else
             current.read(Utf8Range(first.newRange.start, last.newRange.end))
         updates.add(LspChange(Some(LspRange(a, b)), text))

@@ -1,7 +1,6 @@
 package scoop.examples.editor
 
 import scoop.graphics.*
-import scoop.graphics.text.*
 import scoop.ui.*
 import scoop.ui.component.*
 import scoop.ui.editor.*
@@ -25,16 +24,18 @@ internal val amber = Color(0.96, 0.75, 0.46)
 private val mono = ["Menlo", "Cascadia Mono", "DejaVu Sans Mono", "monospace"]
 
 internal fun paneOptions(readOnly: Boolean): CodeEditorOptions {
-    val theme = darkCodeTheme()
-    return CodeEditorOptions(
-        theme = theme, background = if (readOnly) panel else canvas,
-        text = textStyle {
+    return codeEditorOptions {
+        theme = darkCodeTheme()
+        background = if (readOnly) panel else canvas
+        text {
             families = mono
             fontSize = 15.0
             lineHeight = Some(1.48)
-            color = theme.foreground
-        }, softWrap = true, insertSpaces = true, indentGuides = !readOnly
-    )
+        }
+        softWrap = true
+        insertSpaces = true
+        indentGuides = !readOnly
+    }
 }
 
 internal fun styledLabel(

@@ -1,0 +1,205 @@
+package scoop.ui.editor
+
+import scoop.window.Utf8Range
+
+public enum CodeMergeKind {
+    Ours, Theirs, Identical, Conflict
+}
+
+public struct CodeMergeBlock(
+    val base: CodeLineSpan,
+    val ours: CodeLineSpan,
+    val theirs: CodeLineSpan,
+    val initialRange: Utf8Range,
+    val kind: CodeMergeKind
+)
+
+/** All source coordinates are immutable. Each merge editor gets a separate draft. */
+public class CodeMergePlan internal constructor(
+    public val base: CodeSnapshot,
+    public val ours: CodeSnapshot,
+    public val theirs: CodeSnapshot,
+    public val blocks: Array<CodeMergeBlock>,
+    public val initial: CodeSnapshot
+) {
+    public val conflictCount: Long
+        get() {
+            var count = 0L
+            for (block in blocks)
+                if (block.kind == CodeMergeKind.Conflict) count += 1L
+            return count
+        }
+}
+
+private fun equalLines(a: DiffLines, x: CodeLineSpan, b: DiffLines, y: CodeLineSpan): Boolean {
+    if (x.size != y.size) return false
+    for (i in 0L..<x.size)
+        if (a.lines[x.start + i] != b.lines[y.start + i]) return false
+    return true
+}
+
+private class Region(
+    val base: CodeLineSpan,
+    val ours: CodeLineSpan,
+    val theirs: CodeLineSpan,
+    val kind: CodeMergeKind
+) {
+    val chosen: CodeLineSpan
+        get() = when (kind) {
+            case Conflict -> base
+            case Theirs -> theirs
+            else -> ours
+        }
+}
+
+private fun sliceRoot(doc: CodeSnapshot, range: Utf8Range): PieceNode? {
+    if (range.start == range.end) return None
+    val rest = splitPieces(doc.root, range.start).after
+    return splitPieces(rest, range.end - range.start).before
+}
+
+private class ThreeWay(
+    val base: DiffLines,
+    val ours: DiffLines,
+    val theirs: DiffLines,
+    val scan: DiffScan
+) {
+    private val left = scan.changes(base.lines, ours.lines)
+    private val right = scan.changes(base.lines, theirs.lines)
+    private var i = 0L
+    private var j = 0L
+    private var leftDelta = 0L
+    private var rightDelta = 0L
+
+    private fun nextIsLeft(): Boolean = j >=
+        right.size ||
+        (
+            i <
+                left.size &&
+                (left[i].a < right[j].a || (left[i].a == right[j].a && left[i].b <= right[j].b))
+        )
+
+    private fun region(): Region {
+        val first = if (nextIsLeft()) left[i].a else right[j].a
+        val x = first + leftDelta
+        val y = first + rightDelta
+        var end = first
+        var insertionAtEnd = false
+        while (i < left.size || j < right.size) {
+            val takeLeft = nextIsLeft()
+            val c = if (takeLeft) left[i] else right[j]
+            // Insertions touch both boundaries. Adjacent full lines remain independent.
+            if (c.a > end || (c.a == end && end > first && c.b > c.a && !insertionAtEnd)) break
+            if (c.b > end) {
+                end = c.b;
+                insertionAtEnd = false
+            }
+            if (c.a == end) insertionAtEnd = true
+            if (takeLeft) {
+                i += 1L;
+                leftDelta = c.y - c.b
+            } else {
+                j += 1L;
+                rightDelta = c.y - c.b
+            }
+        }
+        val b = base.span(first, end)
+        val o = ours.span(x, end + leftDelta)
+        val t = theirs.span(y, end + rightDelta)
+        val kind = if (equalLines(ours, o, theirs, t))
+            CodeMergeKind.Identical
+        else if (equalLines(base, b, ours, o))
+            CodeMergeKind.Theirs
+        else if (equalLines(base, b, theirs, t)) CodeMergeKind.Ours else CodeMergeKind.Conflict
+        return Region(b, o, t, kind)
+    }
+
+    private fun source(r: Region): CodeSnapshot = when (r.kind) {
+        case Conflict -> base.source
+        case Theirs -> theirs.source
+        else -> ours.source
+    }
+
+    // Joining independently changed rows must not create a new CRLF boundary.
+    private fun joinsBreak(a: Region, b: Region): Boolean {
+        if (a.base.end != b.base.start || a.chosen.size == 0L || b.chosen.size == 0L) return false
+        return treeByte(source(a).root, a.chosen.bytes.end - 1L).toInt() ==
+            13 &&
+            treeByte(source(b).root, b.chosen.bytes.start).toInt() ==
+            10
+    }
+
+    fun run(): CodeMergePlan {
+        val pieces = ArrayList<Region>()
+        while (i < left.size || j < right.size) {
+            scan.checkpoint()
+            var next = region()
+            while (pieces.size > 0L && joinsBreak(pieces[pieces.size - 1L], next)) {
+                val prev = pieces.removeAt(pieces.size - 1L)
+                next = Region(
+                    base.span(prev.base.start, next.base.end),
+                    ours.span(prev.ours.start, next.ours.end),
+                    theirs.span(prev.theirs.start, next.theirs.end),
+                    CodeMergeKind.Conflict
+                )
+            }
+            pieces.add(next)
+        }
+        var at = 0L
+        var root: PieceNode? = None
+        val blocks = ArrayList<CodeMergeBlock>()
+        for (r in pieces) {
+            scan.checkpoint()
+            root = concatPieces(root, sliceRoot(base.source, Utf8Range(at, r.base.bytes.start)))
+            val start = treeMeasure(root).bytes
+            root = concatPieces(root, sliceRoot(source(r), r.chosen.bytes))
+            blocks
+                .add(
+                    CodeMergeBlock(
+                        r.base,
+                        r.ours,
+                        r.theirs,
+                        Utf8Range(start, treeMeasure(root).bytes),
+                        r.kind
+                    )
+                )
+            at = r.base.bytes.end
+        }
+        root = concatPieces(root, sliceRoot(base.source, Utf8Range(at, base.source.byteLength)))
+        return CodeMergePlan(
+            base.source,
+            ours.source,
+            theirs.source,
+            blocks.toArray(),
+            CodeSnapshot(root, 0L)
+        )
+    }
+}
+
+internal fun mergeSnapshots(
+    base: CodeSnapshot,
+    ours: CodeSnapshot,
+    theirs: CodeSnapshot,
+    scan: DiffScan
+): CodeMergePlan {
+    val keys = DiffKeys()
+    return ThreeWay(
+        DiffLines(base, keys, scan),
+        DiffLines(ours, keys, scan),
+        DiffLines(theirs, keys, scan),
+        scan
+    )
+        .run()
+}
+
+public fun planCodeMerge(
+    base: CodeSnapshot,
+    ours: CodeSnapshot,
+    theirs: CodeSnapshot
+): CodeMergePlan = mergeSnapshots(base, ours, theirs, DiffScan({ false }))
+
+internal fun CodeSnapshot.asDocument(language: CodeLanguage?): CodeDocument {
+    val doc = CodeDocument("", language)
+    doc.root = root
+    return doc
+}

@@ -50,11 +50,9 @@ internal fun EditorInk.syncSemantics() {
 
 private fun EditorInk.semanticReplace(r: Utf8Range, text: String): SemanticActionResult =
     when (editor
-        .executeEdits(
-            editor.document.version,
-            [CodeEdit(r, text)],
-            Some({ map -> CodeSelections([CodeSelection.caret(map.insertedRange(0L).end)]) })
-        )
+        .executeEdits(editor.document.version, [CodeEdit(r, text)]) { map ->
+            CodeSelections([CodeSelection.caret(map.rangeForInput(0L).end)])
+        }
     ) {
         case Applied -> SemanticActionResult.Completed
         case Unchanged -> SemanticActionResult.Completed

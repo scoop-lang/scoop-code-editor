@@ -23,10 +23,10 @@ public class CodeLenses internal constructor(private val store: LensStore) : Clo
     internal var entries: Array<LensEntry> = []
     internal var active = true
 
-    public fun set(version: Long, lenses: List<CodeLens>): Boolean {
+    public fun set(expectedVersion: Long, lenses: List<CodeLens>): Boolean {
         if (!active) throw IllegalStateException(Some("CodeLens collection is closed"))
         val doc = store.editor.document
-        if (doc.version != version) return false
+        if (doc.version != expectedVersion) return false
         for (lens in lenses)
             if (!validRange(doc.root, lens.range))
                 throw IllegalArgumentException(Some("invalid CodeLens range"))
@@ -84,7 +84,7 @@ internal class LensStore(val editor: CodeEditorState) {
     private var scheduled = false
 
     internal fun create(): CodeLenses {
-        if (editor.closed) throw IllegalStateException(Some("editor is closed"))
+        editor.requireOpen()
         val result = CodeLenses(this)
         sources.add(result)
         return result

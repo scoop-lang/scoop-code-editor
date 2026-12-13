@@ -156,8 +156,7 @@ internal class EditorInk(private val props: Props<EditorContents>, scope: Compon
 
     private fun matches(frame: EditorFrame): Boolean = editor.document.version ==
         frame.document.version &&
-        editor.options ===
-        frame.options &&
+        frame.options.sameLayout(editor.options) &&
         frame.widgets ===
         editor.widgetList.value &&
         frame.scrollRevision ==
@@ -225,7 +224,9 @@ internal class EditorInk(private val props: Props<EditorContents>, scope: Compon
 
     public override fun scene(context: SceneContext, frame: EditorFrame) {
         val bounds = Rect(0.0, 0.0, frame.size.width, frame.size.height)
-        val caret = if (matches(frame)) clippedCaret(frame, activePosition(frame)) else None
+        val current = matches(frame)
+        if (current) frame.options = editor.options
+        val caret = if (current) clippedCaret(frame, activePosition(frame)) else None
         area.setCaret(caret, Some(input.state.revision))
         context.place(area, bounds)
         context.semantics(semantics, bounds)

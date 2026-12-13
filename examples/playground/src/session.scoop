@@ -122,9 +122,8 @@ internal class PlaygroundSession : Closeable {
         primary
             .executeEdits(
                 document.version,
-                [CodeEdit(Utf8Range(0L, document.byteLength), sampleSource)],
-                Some({ _ -> CodeSelections([CodeSelection.caret(0L)]) })
-            )
+                [CodeEdit(Utf8Range(0L, document.byteLength), sampleSource)]
+            ) { _ -> CodeSelections([CodeSelection.caret(0L)]) }
         restoreMirrorFold()
         primary.folding.unfoldAll()
         primary.goTo(CodePosition(0L, 0L))

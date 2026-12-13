@@ -1,0 +1,238 @@
+package scoop.ui.editor
+
+import scoop.test.*
+import scoop.window.Utf8Range
+
+private fun snapshotOf(s: String): CodeSnapshot = CodeDocument(s).snapshot()
+
+private fun plan(b: String, o: String, t: String): CodeMergePlan = planCodeMerge(
+    snapshotOf(b),
+    snapshotOf(o),
+    snapshotOf(t)
+)
+
+private fun textOf(s: CodeSnapshot): String = s.read(Utf8Range(0L, s.byteLength))
+
+private fun result(s: CodeMergeState): String = textOf(s.resultEditor.document.snapshot())
+
+private fun automatic(b: String, o: String, t: String, expected: String) {
+    val p = plan(b, o, t)
+    assertEquals(0L, p.conflictCount)
+    assertEquals(expected, textOf(p.initial))
+}
+
+private fun pending(b: String, o: String, t: String) {
+    val p = plan(b, o, t)
+    assertEquals(1L, p.conflictCount)
+    assertEquals(b, textOf(p.initial))
+}
+
+private fun two(): CodeMergeState = CodeMergeState(plan("a\nb\nc\n", "A\nb\nC\n", "1\nb\n3\n"))
+
+@Test
+private class ThreeWayPlanTests {
+    @Test
+    fun identityAndSymmetry() {
+        val values = ["", "x\n", "abc", "a\rb\r", "\r\n\n", "🙂\n中\n", "abc\nabc\n"]
+        for (b in values)
+            for (x in values) {
+                automatic(b, b, x, x)
+                automatic(b, x, b, x)
+                automatic(b, x, x, x)
+            }
+    }
+    @Test
+    fun independentAndSharedChanges() {
+        automatic("a\nb\nc\n", "A\nb\nc\n", "a\nb\nC\n", "A\nb\nC\n")
+        automatic("a\nb\nc\n", "A\nb\nc\n", "a\nB\nc\n", "A\nB\nc\n")
+        automatic("x\nx\nx\n", "x\nx\n", "X\nx\nx\n", "X\nx\n")
+        automatic("a\nb\n", "a\nx\nb\n", "a\nx\nb\n", "a\nx\nb\n")
+        automatic("a\nb\n", "a\n", "a\n", "a\n")
+        automatic("c\n", "a\nc\n", "c\nd", "a\nc\nd")
+    }
+    @Test
+    fun touchingInsertionsAndLineBoundaries() {
+        pending("a\nb\nc\n", "a\nx\nb\nc\n", "a\nB\nc\n")
+        pending("a\nb\nc\n", "a\nb\nx\nc\n", "a\nB\nc\n")
+        pending("a\nb\n", "a\nx\nb\n", "a\ny\nb\n")
+        pending("a\nb\nc\n", "a\nc\n", "a\nB\nc\n")
+        pending("a = 1\n", "b = 1\n", "a = 2\n")
+        pending("a\r\nb\r\nc\r\n", "a\nb\nc\n", "a\r\nB\r\nc\r\n")
+        pending("a", "a\n", "b")
+        pending("a\nb\n", "a\rb\n", "a\n\n")
+    }
+    @Test
+    fun transitiveOverlapPreservesEntireSide() {
+        val p = plan("a\nb\nc\nd\ne\n", "a\ne\n", "a\nB\nc\nD\ne\n")
+        assertEquals(1L, p.blocks.size)
+        assertEquals("B\nc\nD\n", p.theirs.read(p.blocks[0L].theirs.bytes))
+        val s = CodeMergeState(p)
+        assertEquals(CodeEditResult.Applied, s.resolve(s.current!!, CodeMergeChoice.Ours))
+        assertEquals("a\ne\n", result(s))
+        s.resultEditor.undo()
+        assertEquals(textOf(p.base), result(s))
+        s.close()
+    }
+}
+
+@Test
+private class MergeHistoryTests {
+    @Test
+    fun choosingUnchangedBaseIsAnUndoableDecision() {
+        val s = two()
+        val e = s.resultEditor
+        assertFalse(e.canUndo)
+        val first = s.current!!
+        assertEquals(CodeEditResult.Applied, s.resolve(first, CodeMergeChoice.Base))
+        assertEquals(0L, e.document.version)
+        assertEquals(1L, s.pending)
+        assertEquals(CodeEditResult.Stale, s.resolve(first, CodeMergeChoice.Theirs))
+        e.executeEdits(0L, [CodeEdit(Utf8Range(0L, 1L), "中")])
+        assertEquals(2L, s.pending)
+        e.undo()
+        assertEquals(1L, s.pending)
+        assertEquals("a\nb\nc\n", result(s))
+        val mirror = CodeEditorState(e.document)
+        mirror.undo()
+        assertEquals(2L, s.pending)
+        assertEquals(2L, e.document.version)
+        mirror.redo()
+        mirror.redo()
+        assertEquals("中\nb\nc\n", result(s))
+        assertEquals(2L, s.pending)
+        mirror.undo()
+        assertTrue(s.nextConflict())
+        s.confirm(s.current!!)
+        assertFalse(e.canRedo)
+        assertEquals(0L, s.pending)
+        when (s.finish()) {
+            case Complete(val snap) -> assertEquals("a\nb\nc\n", textOf(snap))
+            else -> fail(Some("expected complete"))
+        }
+        mirror.close()
+        s.close()
+        s.close()
+    }
+    @Test
+    fun emptyAnchorBothOrdersAndManualInsertion() {
+        val s = CodeMergeState(plan("", "🙂\n", "B\n"))
+        val e = s.resultEditor
+        assertEquals(Utf8Range(0L, 0L), s.current!!.range)
+        e.typeText("x")
+        e.typeText("y")
+        assertEquals(Utf8Range(0L, 2L), s.current!!.range)
+        e.undo()
+        assertEquals("", result(s))
+        s.resolve(s.current!!, CodeMergeChoice.OursFirst)
+        assertEquals("🙂\nB\n", result(s))
+        s.resolve(s.current!!, CodeMergeChoice.TheirsFirst)
+        assertEquals("B\n🙂\n", result(s))
+        s.reopen(s.current!!)
+        assertEquals(1L, s.pending)
+        e.undo()
+        assertEquals(0L, s.pending)
+        s.close()
+        val noBreak = CodeMergeState(plan("", "a", "b\n"))
+        assertEquals(
+            CodeEditResult.Invalid,
+            noBreak.resolve(noBreak.current!!, CodeMergeChoice.OursFirst)
+        )
+        assertEquals(
+            CodeEditResult.Applied,
+            noBreak.resolve(noBreak.current!!, CodeMergeChoice.TheirsFirst)
+        )
+        assertEquals("b\na", result(noBreak))
+        noBreak.close()
+    }
+    @Test
+    fun deletingTheSeparatorCannotMakeTwoInsertionChoicesOverwriteEachOther() {
+        val s = CodeMergeState(plan("gap\n", "A\ngap\nB\n", "a\ngap\nb\n"))
+        val e = s.resultEditor
+        assertEquals(2L, s.pending)
+        e.executeEdits(0L, [CodeEdit(Utf8Range(0L, 4L), "")])
+        for (item in s.conflicts) {
+            assertTrue(item.manualOnly)
+            assertEquals(CodeEditResult.Invalid, s.resolve(item, CodeMergeChoice.Theirs))
+        }
+        e.typeText("new")
+        s.confirm(s.current!!)
+        assertEquals(0L, s.pending)
+        assertEquals("new", result(s))
+        e.undo()
+        e.undo()
+        e.undo()
+        assertEquals(Utf8Range(4L, 4L), s.conflicts[1L].range)
+        assertFalse(s.current!!.manualOnly)
+        s.close()
+    }
+
+    @Test
+    fun crossingEditsRequireManualConfirmationAndUndoRestoresBothRanges() {
+        val s = two()
+        val e = s.resultEditor
+        e.executeEdits(0L, [CodeEdit(Utf8Range(0L, 6L), "combined")])
+        assertTrue(s.current!!.manualOnly)
+        assertEquals(CodeEditResult.Invalid, s.resolve(s.current!!, CodeMergeChoice.Ours))
+        s.confirm(s.current!!)
+        assertEquals(0L, s.pending)
+        assertEquals("combined", result(s))
+        e.undo()
+        e.undo()
+        assertEquals(2L, s.pending)
+        assertFalse(s.current!!.manualOnly)
+        assertEquals(Utf8Range(4L, 6L), s.conflicts[1L].range)
+        e.redo()
+        assertTrue(s.conflicts[1L].manualOnly)
+        s.close()
+    }
+    @Test
+    fun equalLengthBatchEditsInvalidateOldDecisionsAndPreserveOuterText() {
+        val s = two()
+        val e = s.resultEditor
+        val old = s.conflicts
+        e.executeEdits(0L, [CodeEdit(Utf8Range(0L, 1L), "x"), CodeEdit(Utf8Range(4L, 5L), "y")])
+        for (item in old)
+            assertEquals(CodeEditResult.Stale, s.resolve(item, CodeMergeChoice.Ours))
+        assertEquals("x\nb\ny\n", result(s))
+        e.executeEdits(1L, [CodeEdit(Utf8Range(0L, 0L), "prefix")])
+        assertEquals(Utf8Range(6L, 8L), s.current!!.range)
+        s.resolve(s.current!!, CodeMergeChoice.Theirs)
+        assertEquals("prefix1\nb\ny\n", result(s))
+        s.confirm(s.conflicts[1L])
+        val mirror = CodeEditorState(e.document)
+        e.close()
+        when (s.finish()) {
+            case Closed -> {};
+            else -> fail(Some("still open"))
+        }
+        assertEquals(CodeEditResult.Applied, mirror.undo())
+        assertEquals("prefixx\nb\ny\n", result(s))
+        mirror.close()
+        s.close()
+    }
+    @Test
+    fun decisionCommitIsAtomicForObserversAndReadOnly() {
+        val s = two()
+        val e = s.resultEditor
+        e.readOnly = true
+        assertEquals(CodeEditResult.ReadOnly, s.confirm(s.current!!))
+        e.readOnly = false
+        val watch = e
+            .document
+            .onChange { _ ->
+                assertEquals(1L, s.pending)
+                assertEquals(CodeEditResult.Busy, s.confirm(s.conflicts[1L]))
+                throw IllegalArgumentException(Some("observer"))
+            }
+        assertFailsWith<IllegalArgumentException> {
+            s.resolve(s.current!!, CodeMergeChoice.Ours);
+            Unit
+        }
+        assertEquals("A\nb\nc\n", result(s))
+        assertEquals(1L, s.pending)
+        watch.close()
+        e.undo()
+        assertEquals(2L, s.pending)
+        s.close()
+    }
+}

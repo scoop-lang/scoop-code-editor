@@ -173,7 +173,11 @@ private class CodeLanguageTests {
     fun newlineAndCommentsRespectLocalEolAndSelectedLines() {
         val doc = CodeDocument("  {}\r\n  a\r\n  b", Some(scoopCodeLanguage()))
         val e = CodeEditorState(doc)
-        e.options = CodeEditorOptions(insertSpaces = true, indentSize = 2L)
+        e
+            .updateOptions {
+                insertSpaces = true
+                indentSize = 2L
+            }
         e.setSelections([CodeSelection.caret(3L)])
         e.insertNewline()
         assertEquals("  {\r\n    \r\n  }\r\n  a\r\n  b", doc.source())

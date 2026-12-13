@@ -1,0 +1,165 @@
+package scoop.ui.editor
+
+import scoop.collections.*
+import scoop.window.Utf8Range
+
+public enum CodeMergeChoice {
+    Ours, Theirs, Base, OursFirst, TheirsFirst, Manual
+}
+
+/** A snapshot of one conflict. Obtain a fresh handle after editing or replaying. */
+public class CodeConflict internal constructor(
+    public val index: Long,
+    public val block: CodeMergeBlock,
+    internal val value: Resolution
+) {
+    public val range: Utf8Range get() = value.range
+    public val choice: CodeMergeChoice? get() = value.choice
+    public val manualOnly: Boolean get() = value.manual
+}
+
+internal struct Resolution(
+    val range: Utf8Range,
+    val choice: CodeMergeChoice?,
+    val group: Long,
+    val manual: Boolean
+)
+
+internal class MergeDecision(val index: Long, val choice: CodeMergeChoice?)
+
+internal class MergeStep(val index: Long, val before: Resolution, val after: Resolution)
+
+internal fun joinResolutions(earlier: Array<MergeStep>?, later: Array<MergeStep>?): Array<
+    MergeStep
+>? {
+    val a = earlier ?: return later
+    val b = later ?: return earlier
+    return Some(joinSteps(a, b))
+}
+
+private fun joinSteps(a: Array<MergeStep>, b: Array<MergeStep>): Array<MergeStep> {
+    if (a.size == 0L) return b
+    if (b.size == 0L) return a
+    var i = 0L
+    var j = 0L
+    val result = ArrayList<MergeStep>()
+    while (i < a.size || j < b.size) {
+        if (j == b.size || i < a.size && a[i].index < b[j].index) {
+            result.add(a[i])
+            i += 1L
+        } else if (i == a.size || b[j].index < a[i].index) {
+            result.add(b[j])
+            j += 1L
+        } else {
+            result.add(MergeStep(a[i].index, a[i].before, b[j].after))
+            i += 1L
+            j += 1L
+        }
+    }
+    return result.toArray()
+}
+
+private fun hits(range: Utf8Range, edit: Utf8Range): Boolean {
+    if (range.start == range.end)
+        return if (edit.start == edit.end)
+            edit.start == range.start
+        else
+            edit.start < range.start && edit.end > range.start
+    return edit.start < range.end && edit.end > range.start
+}
+
+// Manual groups stay together when a replacement consumes more than one conflict.
+internal fun mergeSteps(
+    conflicts: List<CodeConflict>,
+    map: CodeEditMap,
+    decision: MergeDecision?,
+    typing: Boolean
+): Array<MergeStep> {
+    val result = ArrayList<MergeStep>()
+    val changes = map.changes
+    val target = when (decision) {
+        case Some(val d) -> conflicts[d.index].value.group
+        case None -> -1L
+    }
+    var firstEdit = 0L
+    var pos = 0L
+    while (pos < conflicts.size) {
+        val previous = conflicts[pos].value
+        val r = previous.range
+        var last = pos
+        while (last + 1L < conflicts.size && conflicts[last + 1L].value.group == previous.group)
+            last += 1L
+        while (firstEdit < changes.size && changes[firstEdit].oldRange.end < r.start)
+            firstEdit += 1L
+        var start = map.map(r.start)
+        var end = map.map(r.end, CodeStickiness.Before)
+        var groupEnd = r.end
+        var choice = previous.choice
+        var manual = previous.manual
+        var touched = false
+        if (previous.group == target) {
+            choice = decision!!.choice
+            if (changes.size > 0L) {
+                start = changes[0L].newRange.start
+                end = changes[0L].newRange.end
+            }
+        } else {
+            var i = firstEdit
+            while (i < changes.size && changes[i].oldRange.start <= groupEnd) {
+                val edit = changes[i]
+                val old = edit.oldRange
+                // A word typed into an empty conflict stays inside it for this typing group.
+                val extending = typing &&
+                    previous.choice ==
+                    None &&
+                    conflicts[pos].block.base.size ==
+                    0L &&
+                    old.start ==
+                    groupEnd &&
+                    old.end ==
+                    groupEnd
+                if (extending || hits(Utf8Range(r.start, groupEnd), old)) {
+                    touched = true
+                    choice = None
+                    if (old.start < r.start || old.end > groupEnd) manual = true
+                    if (edit.newRange.start < start) start = edit.newRange.start
+                    if (edit.newRange.end > end) end = edit.newRange.end
+                    while (last + 1L < conflicts.size && hits(conflicts[last + 1L].range, old)) {
+                        manual = true
+                        last += 1L
+                        groupEnd = conflicts[last].range.end
+                        val nextEnd = map.map(groupEnd, CodeStickiness.Before)
+                        if (nextEnd > end) end = nextEnd
+                    }
+                }
+                i += 1L
+            }
+        }
+        // Removing everything between two insertion conflicts can map both
+        // anchors to one point. Never let accepting one overwrite the other.
+        while (decision?.index == None && start == end && last + 1L < conflicts.size) {
+            val neighbor = conflicts[last + 1L].range
+            if (map.map(neighbor.start) !=
+                start ||
+                map.map(neighbor.end, CodeStickiness.Before) !=
+                start
+            )
+                break
+            last += 1L
+            choice = None
+            manual = true
+        }
+        val next = Resolution(
+            Utf8Range(start, if (end < start) start else end),
+            choice,
+            pos,
+            manual
+        )
+        for (i in pos..last) {
+            val before = conflicts[i].value
+            if (touched || next != before) result.add(MergeStep(i, before, next))
+        }
+        pos = last + 1L
+    }
+    return result.toArray()
+}

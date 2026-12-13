@@ -25,7 +25,7 @@ private struct ViewportCaret(
     fun top(index: ItemExtentIndex): Double = index.prefix(visual) + localY
 }
 
-private struct ViewportRows(val scroll: ScrollLayout, val first: Long, val end: Long)
+internal struct ViewportRows(val scroll: ScrollLayout, val first: Long, val end: Long)
 
 private enum PageStep {
     Hit(TextPosition), Continue(Double)
@@ -36,7 +36,7 @@ private fun firstLayoutRow(index: ItemExtentIndex, y: Double): Long {
     return if (row > 0L) row - 1L else 0L
 }
 
-private fun measureViewportRows(
+internal fun measureViewportRows(
     index: ItemExtentIndex,
     height: Double,
     overscan: Double,
@@ -138,69 +138,19 @@ internal class CodeLayout(val ink: EditorInk) {
         runs: Array<EditorStyleRun> = [],
         suffix: String = "",
         hints: Array<LineInlay> = []
-    ): ShapedLine {
-        val fonts = ink.scope.defaultFonts
-        val controls = ink.editor.options.showControlCharacters
-        val hintColor = if (hints.size > 0L) Some(ink.editor.options.gutter) else None
-        for (line in used) {
-            if (line
-                .matches(
-                    source,
-                    style,
-                    wrap,
-                    tab,
-                    fonts.revision,
-                    runs,
-                    suffix,
-                    hints,
-                    hintColor,
-                    controls
-                )
-            )
-                return line.retain()
-        }
-        for (line in cache) {
-            if (line
-                .matches(
-                    source,
-                    style,
-                    wrap,
-                    tab,
-                    fonts.revision,
-                    runs,
-                    suffix,
-                    hints,
-                    hintColor,
-                    controls
-                )
-            ) {
-                used.add(line.retain())
-                return line.retain()
-            }
-        }
-        val projection = LineProjection.from(source, tab, suffix, hints, controls)
-        val paragraph = if (runs.size == 0L && hints.size == 0L)
-            Paragraph(fonts, projection.text, style)
-        else
-            Paragraph(fonts, styledLine(projection, style, runs, ink.editor.options.gutter))
-        val layout = paragraph
-            .use { paragraph ->
-                if (wrap < 0.0) paragraph.layoutUnwrapped() else paragraph.layout(wrap)
-            }
-        val line = ShapedLine(
-            source,
-            projection,
-            layout,
-            style,
-            wrap,
-            tab,
-            fonts.revision,
-            runs,
-            suffix, hints, hintColor, controls
-        )
-        used.add(line.retain())
-        return line
-    }
+    ): ShapedLine = shapeLine(
+        ink.scope.defaultFonts,
+        ink.editor.options,
+        cache,
+        source,
+        style,
+        wrap,
+        tab,
+        used,
+        runs,
+        suffix,
+        hints
+    )
 
     private fun shapeSource(
         doc: CodeSnapshot,
@@ -307,7 +257,7 @@ internal class CodeLayout(val ink: EditorInk) {
         val widgets = WidgetLayout(ink, context, size, gutter, doc, folds)
         val estimate = positive(opt.text.fontSize * 1.45)
         val styleChanged = when (options) {
-            case Some(val previous) -> previous !== opt;
+            case Some(val previous) -> !previous.sameLayout(opt);
             case None -> true
         }
         val fonts = ink.scope.defaultFonts
@@ -526,4 +476,79 @@ private fun sameZoneHeights(a: HashMap<Long, Double>, b: HashMap<Long, Double>):
     for (item in a)
         if (b[item.key] != Some(item.value)) return false
     return true
+}
+
+internal fun shapeLine(
+    fonts: FontCollection,
+    options: CodeEditorOptions,
+    cache: ArrayList<ShapedLine>,
+    source: String,
+    style: TextStyle,
+    wrap: Double,
+    tab: Long,
+    used: ArrayList<ShapedLine>,
+    runs: Array<EditorStyleRun> = [],
+    suffix: String = "",
+    hints: Array<LineInlay> = []
+): ShapedLine {
+    val controls = options.showControlCharacters
+    val hintColor = if (hints.size > 0L) Some(options.gutter) else None
+    for (line in used) {
+        if (line
+            .matches(
+                source,
+                style,
+                wrap,
+                tab,
+                fonts.revision,
+                runs,
+                suffix,
+                hints,
+                hintColor,
+                controls
+            )
+        )
+            return line.retain()
+    }
+    for (line in cache) {
+        if (line
+            .matches(
+                source,
+                style,
+                wrap,
+                tab,
+                fonts.revision,
+                runs,
+                suffix,
+                hints,
+                hintColor,
+                controls
+            )
+        ) {
+            used.add(line.retain())
+            return line.retain()
+        }
+    }
+    val projection = LineProjection.from(source, tab, suffix, hints, controls)
+    val paragraph = if (runs.size == 0L && hints.size == 0L)
+        Paragraph(fonts, projection.text, style)
+    else
+        Paragraph(fonts, styledLine(projection, style, runs, options.gutter))
+    val layout = paragraph
+        .use { paragraph ->
+            if (wrap < 0.0) paragraph.layoutUnwrapped() else paragraph.layout(wrap)
+        }
+    val line = ShapedLine(
+        source,
+        projection,
+        layout,
+        style,
+        wrap,
+        tab,
+        fonts.revision,
+        runs,
+        suffix, hints, hintColor, controls
+    )
+    used.add(line.retain())
+    return line
 }

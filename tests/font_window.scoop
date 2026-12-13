@@ -40,7 +40,7 @@ private class FontWindow {
     private var normal: ShapedLine? = None
     var finished = false
     init {
-        editor.options = CodeEditorOptions(softWrap = true)
+        editor.updateOptions { softWrap = true }
     }
     fun event(host: UiHost, app: ActiveApplication, event: ApplicationEvent) {
         when (event) {
@@ -180,10 +180,11 @@ private class FontWindow {
                                 background.close()
                                 doc.language = Some(scoopCodeLanguage())
                                 doc.applyEdits(doc.version, [CodeEdit(Utf8Range(0L, 0L), "val ")])
-                                editor.options = CodeEditorOptions(
-                                    softWrap = true,
-                                    theme = darkCodeTheme()
-                                )
+                                editor
+                                    .updateOptions {
+                                        softWrap = true
+                                        theme = darkCodeTheme()
+                                    }
                             }
 
                             case 4 -> {
@@ -191,10 +192,11 @@ private class FontWindow {
                                 val keyword = editor.options.theme.tokenStyle("keyword")!!
                                 assertTrue(row.ink.runs[0L].layers[0L].font!! === keyword)
                                 assertEquals(editor.options.theme.foreground, row.ink.style.color)
-                                editor.options = CodeEditorOptions(
-                                    softWrap = true,
-                                    theme = highContrastCodeTheme()
-                                )
+                                editor
+                                    .updateOptions {
+                                        softWrap = true
+                                        theme = highContrastCodeTheme()
+                                    }
                             }
 
                             case 5 -> {

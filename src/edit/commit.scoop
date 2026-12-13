@@ -4,9 +4,10 @@ internal fun CodeDocument.transact(
     owner: CodeEditorState?,
     expected: Long,
     edits: List<CodeEdit>,
-    selectAfter: ((CodeEditMap) -> CodeSelections)?,
+    selectAfter: ((CodeEditContext) -> CodeSelections)?,
     kind: CodeEditKind,
-    input: Array<InputReplacement>? = None
+    input: Array<InputReplacement>? = None,
+    decision: MergeDecision? = None
 ): CodeEditResult {
     if (owner?.closed ?: false) return CodeEditResult.Invalid
     if (owner?.readOnly ?: false) return CodeEditResult.ReadOnly
@@ -19,11 +20,7 @@ internal fun CodeDocument.transact(
         var after: CodeSelections? = None
         when (selectAfter) {
             case Some(val compute) -> {
-                val selected = try {
-                    compute(plan.mapping)
-                } catch (_: Exception) {
-                    return CodeEditResult.Invalid
-                }
+                val selected = compute(CodeEditContext(plan.mapping, plan.inserted))
                 val checked = normalizedSelections(plan.root, selected) ?:
                     return CodeEditResult.Invalid
                 after = Some(checked)
@@ -39,7 +36,8 @@ internal fun CodeDocument.transact(
                     case None -> {}
                 }
         }
-        if (plan.mapping.changes.size == 0L) {
+        val resolutions = merge?.changes(plan.mapping, decision, kind)
+        if (plan.mapping.changes.size == 0L && (resolutions?.size ?: 0L) == 0L) {
             when (owner) {
                 case Some(val state) -> {
                     state.installInputPairs(input)
@@ -53,10 +51,21 @@ internal fun CodeDocument.transact(
             }
             return CodeEditResult.Unchanged
         }
-        val pairs = insertedPairs(input, plan.mapping)
+        val pairs = insertedPairs(input, plan.inserted)
         history
-            .record(HistoryItem(plan.mapping.changes, owner?.identity, before, after, kind, pairs))
-        commitPlan(plan, kind, owner, after, input, pairs)
+            .record(
+                HistoryItem(
+                    plan.mapping.changes,
+                    owner?.identity,
+                    before,
+                    after,
+                    kind,
+                    version + 1L,
+                    pairs,
+                    resolutions
+                )
+            )
+        commitPlan(plan, CodeEditOrigin.Edit(kind), owner, after, input, pairs, resolutions)
         return CodeEditResult.Applied
     } finally {
         busy = false
@@ -85,10 +94,10 @@ internal fun CodeDocument.replay(state: CodeEditorState, redo: Boolean): CodeEdi
         }
         commitPlan(
             plan,
-            if (redo) CodeEditKind.Redo else CodeEditKind.Undo,
+            if (redo) CodeEditOrigin.Redo else CodeEditOrigin.Undo,
             Some(state),
             restore,
-            pairs = pairs
+            pairs = pairs, resolutions = entry.resolutions
         )
         return CodeEditResult.Applied
     } finally {
@@ -98,12 +107,20 @@ internal fun CodeDocument.replay(state: CodeEditorState, redo: Boolean): CodeEdi
 
 private fun CodeDocument.commitPlan(
     plan: EditPlan,
-    kind: CodeEditKind,
+    origin: CodeEditOrigin,
     owner: CodeEditorState?,
     explicit: CodeSelections?,
     input: Array<InputReplacement>? = None,
-    pairs: Array<InsertedPair>? = None
+    pairs: Array<InsertedPair>? = None,
+    resolutions: Array<MergeStep>? = None
 ) {
+    val undo = origin == CodeEditOrigin.Undo
+    if (plan.mapping.changes.size == 0L) {
+        merge?.install(resolutions, undo)
+        for (view in views)
+            view.refreshMenuStatus()
+        return
+    }
     val oldVersion = version
     val changed = ArrayList<CodeEditorState>()
     val previous = CodeSnapshot(root, oldVersion)
@@ -130,7 +147,8 @@ private fun CodeDocument.commitPlan(
             normalizedSelections(plan.root, plan.mapping.mapSelections(view.selections))!!
         if (view.install(next)) changed.add(view)
     }
-    val event = CodeDocumentChange(oldVersion, version, plan.mapping, kind)
+    merge?.install(resolutions, undo)
+    val event = CodeDocumentChange(oldVersion, version, plan.mapping, origin)
     var failure = events.deliver(event)
     for (view in changed) {
         if (!view.closed) failure = view.selectionEvents.deliver(view.selections, failure)

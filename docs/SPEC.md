@@ -6,23 +6,29 @@
 
 `read(Utf8Range)` 只复制请求的正文。`lineRange(line, includeBreak)` 默认返回行内容，传入 true 时包括该行分隔符。`positionAt(offset)` 和 `offsetAt(CodePosition(line, column))` 在文档字节和行内字节列之间转换。CRLF 中间位置折合到前一行末。越界或切开 UTF-8 标量的请求抛出 IllegalArgumentException。
 
+文档和快照的 `offsetAtScalar(line, column)` 将零起点逻辑行和 Unicode 标量列转为 UTF-8 字节偏移。列超过行长时取行尾，行越界或列为负时抛出 IllegalArgumentException。转到行列面板的一起点输入在调用前减一。
+
 `snapshot()` 固定当前版本并封存追加块。不可变红黑树允许快照共享当时的根和片段描述，取得快照的耗时与文档长度无关。快照保留相同的读取与定位能力，`forEachChunk` 按正文顺序交付独立的字符串片段，允许调用方在遍历中修改实时文档。
 
 ## 编辑与选区
 
 `CodeDocument.wordRangeAt(offset)` 按文档语言的词边界返回光标所在的单词。光标紧跟单词时返回该单词，没有匹配时返回光标处的空区间。
 
-`CodeEditorState.onClose(listener)` 在该视图首次关闭时通知订阅方，供扩展取消请求和解除注册。提前关闭返回的订阅可以取消通知。关闭一个视图不关闭共享文档或其他视图。
+`CodeEditorState.onClose(listener)` 在该视图首次关闭时通知订阅方，供扩展取消请求和解除注册。提前关闭返回的订阅可以取消通知。关闭一个视图不关闭共享文档或其他视图。关闭后 `isClosed` 为真，重复关闭无害。已关闭视图拒绝新的监听器、装饰、提示、Lens、查找、控件和动作登记，抛出 IllegalStateException。
 
 `CodeEdit` 的范围以旧正文为准。`applyEdits` 针对期望版本原子提交。结果为 Applied、Unchanged、Stale、Invalid、ReadOnly 或 Busy。通知或计算选区时重入同一文档返回 Busy。相邻非空替换合法；同起点或相交的替换无效。等值替换只提供结果范围，不改变正文、历史和内部位置。
 
-`CodeEditorState(document)` 拥有有方向和视觉偏向的选区。相交范围合并，重复光标去重，落在非空范围端点的光标归入该范围。主身份跟随所属组，两个非空范围相接时共同端点的空主光标归入右组。`executeEdits` 的可选同步回调按输入顺序查询新范围并返回最终选区。回调异常或最终选区无效时整批失败。被动光标跟到插入内容之后，非空选区默认排除边缘插入。
+`CodeEditorState(document)` 拥有有方向和视觉偏向的选区。相交范围合并，重复光标去重，落在非空范围端点的光标归入该范围。主身份跟随所属组，两个非空范围相接时共同端点的空主光标归入右组。`executeEdits(expectedVersion, edits, kind) { context -> … }` 的可选尾随闭包返回最终选区。`context.rangeForInput(i)` 按输入顺序查询新范围，包含等值项。`context.mapping` 和事件上的 `mapping` 只包含按旧坐标升序排列的有效修改。每次调用 `CodeChange.readText()` 复制该项新增的文本。选区无效时返回 Invalid，回调抛出的异常原样传回，二者都不会提交编辑。被动光标跟到插入内容之后，非空选区默认排除边缘插入。
 
 被动选区的两端若都落在同一替换范围的内部，按上述规则映射后发生交叉，则收为替换内容末尾的单个光标。选区与替换范围恰好重合时仍保留方向并选中新范围。
 
 同一文档的所有视图和限定查找范围先完成映射，再通知观察者。未挂载视图等待显示的目标和待恢复的阅读锚点也随每次编辑、撤销和重做映射。`onChange` 和 `onSelectionChange` 返回可重复关闭的登记。提交后若监听器抛错，继续通知其余仍有效的正文和选区监听器，最后重新抛出首个异常。此时正文、版本和历史均已提交。原生输入批次遇到此类异常时，从已提交的正文重新同步输入上下文。
 
-撤销和重做共享一条文档历史，发起操作的可写视图恢复交互命令记录的选区。连续、同视图、同方向的键入或删除可合并。粘贴、组合提交、移动选区和焦点变化划分历史边界。
+普通编辑的 `CodeEditKind` 默认为 Command。订阅者从 `CodeDocumentChange.origin` 区分 `Edit(kind)`、`Undo` 和 `Redo`。仅回放历史时产生后两种来源。
+
+在 `onChange` 内可用 `change.version` 作为 `expectedVersion` 发布折叠、诊断、行内提示和 CodeLens，旧版本返回 false。每个文档按 owner 字符串共用一份 `diagnostics(owner)`，同名调用返回同一个可关闭对象，每个来源由一个宿主管理。语言赋值更新 `languageRevision` 并在重置语言相关缓存后触发 `onLanguageChange`，正文版本保持不变。异步提供者应在语言切换时取消旧请求、清空对应结果，并在交付时同时核对语言修订号与正文版本。
+
+撤销和重做共享一条文档历史，发起操作的可写视图恢复交互命令记录的选区。连续、同视图、同方向的键入或删除可合并。粘贴、组合提交、移动选区和焦点变化划分历史边界。新文件使用新的 CodeDocument。保存成功后调用 `markSaved()` 划分历史边界，`isModified` 按正文历史位置判断，撤销回到保存点即为 false，手动重新输入相同文本仍算修改。仅确认冲突不改变正文保存点。`clearHistory()` 清除共享撤销和重做记录，保留当前修改状态，编辑期间禁止清除。
 
 ## 导航与文字命令
 
@@ -102,7 +108,7 @@ Alt 点击可追加光标，Alt+Shift 拖动在视觉行上形成矩形选区。
 
 `CodeLanguage.tokenizer` 可接入宿主的 `CodeTokenizer`。着色器从不可变的初始状态开始，按逻辑行返回 UTF-8 字节区间、类别名及下一行的入口状态。区间按源码顺序排列，彼此不重叠。文档共享行结果。编辑使涉及的行失效，后续行的入口状态与已有结果相同时复用剩余区间。主题和视图装饰独立叠加，均不进入正文或撤销栈。
 
-`scoopCodeLanguage()` 包含识别关键词、数值、字符串、行注释及嵌套块注释的着色器，三引号字符串和块注释可跨行。宿主用 `CodeEditorOptions(theme = ...)` 选择浅色、深色、高对比或自定义主题，同一文档的两个视图可使用不同配色。
+`scoopCodeLanguage()` 包含识别关键词、数值、字符串、行注释及嵌套块注释的着色器，三引号字符串和块注释可跨行。宿主用 `codeEditorOptions { theme = darkCodeTheme() }` 选择浅色、深色、高对比或自定义主题，同一文档的两个视图可使用不同配色。
 
 ### 范围装饰与控件
 
@@ -110,9 +116,9 @@ Alt 点击可追加光标，Alt+Shift 拖动在视觉行上形成矩形选区。
 
 文档与视图均可创建 `decorations()` 集合，设置范围的前景、背景、下划线及行号标记，并为每个端点指定插入黏附。绘制先用文档样式，再用视图样式，同一属性按登记及设置顺序覆盖。集合随事务映射，可单独清空、关闭。批量设置无效范围时保留原集合。
 
-`addAction` 通过 id、标签、可选快捷键、启用谓词与执行函数登记动作。`runAction` 与焦点路由中的快捷键共用启用判断。内容控件锚定文档位置，浮层固定视口角落，行间控件按实际高度占位。各自返回可关闭的登记。编辑使锚点映射到新正文，离屏的内容控件从本帧布局和命中中移除。
+`addAction` 通过 id、标签、可选快捷键、启用谓词与执行函数登记动作。`runAction` 与焦点路由中的快捷键共用启用判断。返回 true 表示已分发，需要编辑结果时直接调用有类型的命令。内容控件锚定文档位置，浮层固定视口角落，行间控件按实际高度占位。各自返回可关闭的登记。编辑使锚点映射到新正文，离屏的内容控件从本帧布局和命中中移除。
 
-`CodeFind(editor)` 与按需获取的 `editor.find` 共用一份视图内搜索。默认字面查找区分大小写并流式扫描快照的各个片段。空查询清除本视图高亮，关闭面板恢复正文焦点。`CodeLineNote` 使用行号标记、位置提示及行间控件展示可展开的批注。
+视图独占一份按需创建的 `editor.find`，宿主借用它，关闭面板用 `closePanel()`，视图关闭时释放查找资源。`matchCount` 可直接读取计数，`matches` 首次读取时建立范围数组并复用到下次刷新。主题的 `findMatch` 和 `currentFindMatch` 分别控制普通命中和当前命中。默认字面查找区分大小写并流式扫描快照的各个片段。空查询清除本视图高亮，关闭面板恢复正文焦点。`CodeLineNote` 使用行号标记、位置提示及行间控件展示可展开的批注。
 
 ### 行前、行后空间与 CodeLens
 
@@ -143,3 +149,20 @@ Alt 点击可追加光标，Alt+Shift 拖动在视觉行上形成矩形选区。
 `document.diagnostics(owner)` 按来源取得一组诊断。宿主给出快照版本、范围、严重程度和消息，整批替换，清空或关闭只影响本来源。范围随正文编辑映射，两个视图共享数据。只读视图也可检查诊断。
 
 编辑器按严重程度绘出波浪线与边栏标记，零长范围在光标处保留短标记。指针停在标记上显示说明，F8 与 Shift+F8 循环导航并展开隐藏目标，同位置有多项时可逐项查看。Escape 或移开指针可关闭说明。主题和展示变化保持正文版本与撤销栈。
+
+## 视图配置
+
+`codeEditorOptions(configure: CodeEditorOptionsBuilder.() -> Unit = {})` 取代多参数构造器。配置块同步执行一次，生成不可变的 `CodeEditorOptions`。`options.copy { … }` 在原值上派生，`editor.updateOptions { … }` 和 `diff.updateOptions { … }` 在成功后替换当前选项。若校验失败或配置块抛出异常，原选项保留。直接给 `options` 赋值替换整份配置。
+
+| 配置项 | 默认与规则 |
+| --- | --- |
+| `theme`、`text`、`background`、`gutter`、`caret`、`selection` | 浅色主题，14 点 Menlo / monospace。颜色跟随主题，显式设置的颜色保留。`text { … }` 在当前 TextStyle 上叠加，完整赋值固定文字样式。`inheritThemeColors()` 恢复随主题变化，保留字体等度量 |
+| `tabSize`、`indentSize`、`insertSpaces`、`multiCursorPaste` | Tab 默认 4 列，缩进跟随 Tab，显式设置后独立。`inheritTabSize()` 恢复跟随。两种宽度必须为正。默认使用制表符，多光标粘贴按 Spread 分配 |
+| `softWrap`、`lineNumbers`、`glyphMargin`、`foldingControls`、`scrollbars` | 默认不折行，显示行号、图标槽和折叠控件，滚动条为 Auto |
+| `highlightCurrentLine`、`highlightSelectionMatches`、`highlightBrackets`、`indentGuides`、`whitespace`、`showControlCharacters`、`rulers` | 默认启用三种高亮，其余关闭，标尺为空。标尺列必须为正。无布局影响的输入配置无需重排 |
+
+## 差异比较与合并
+
+`compareCode(original, modified)` 和 `planCodeMerge(base, ours, theirs)` 只读取已封存的快照。行范围从零起、右端开，UTF-8 范围包括真实行尾。空文本和末尾空光标行不增加比较单元。两方变更可一次应用到同一份原文还原修改版。合并以共同祖先的行边界为准，对相交修改和同点插入比较两侧完整候选。双方结果相同只保留一次，只有一侧修改时采纳该侧，其余保留祖先原文并登记冲突。具体边界与交互见[比较和三路合并](DIFF-MERGE.md)。
+
+`codeDiffViewer` 的两种只读模式共享比较结果。空位、行号和行尾提示不进入源选区。合并编辑器仅修改独立的结果文档。接受、手改确认与重新打开操作和普通编辑共用结果文档的历史。纯决定也可撤销，不推进文档版本或触发正文通知。用户手动覆盖冲突后需要重新确认，跨边界手改禁止再用候选自动覆盖。完成操作只返回快照，不写入文件。

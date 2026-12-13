@@ -90,9 +90,9 @@ private class TextMateDocumentTests {
                         cached.calls.clear()
                         CodeEditorState(doc)
                             .use { right ->
-                                right.options = CodeEditorOptions(theme = darkCodeTheme())
+                                right.updateOptions { theme = darkCodeTheme() }
                                 right.document.checkFullScan(lexer)
-                                right.options = CodeEditorOptions(theme = highContrastCodeTheme())
+                                right.updateOptions { theme = highContrastCodeTheme() }
                                 right.document.checkFullScan(lexer)
                             }
                         left.document.checkFullScan(lexer)

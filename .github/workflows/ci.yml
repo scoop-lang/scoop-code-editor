@@ -1,0 +1,154 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag to match against the packaged Cone
+        required: true
+        type: string
+      skip-tests:
+        description: Only build the candidate for a dry run or a commit with successful main CI
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  sources:
+    if: ${{ !inputs.skip-tests }}
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-26.04
+            target: x86_64-unknown-linux-gnu
+            driver: scoop
+          - runner: xcode-27
+            target: aarch64-apple-darwin
+            driver: scoop
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc-ucrt
+            driver: sco
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      DRIVER: ${{ matrix.driver }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: scoop-lang/scoop-base-cones/.github/actions/install-scoop@b70b8ed640a0ad56187de071c5d17446a9e5c2192b260565e8c1fa0a2daf294f
+        with:
+          version: '0.1.0-alpha.3'
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - if: runner.os == 'Linux'
+        name: Install GTK, Mesa, X11 and accessibility services
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libdbusmenu-glib-dev \
+            libegl-dev libgles-dev libgl1-mesa-dri libfontconfig-dev libfreetype-dev \
+            libx11-dev libxkbcommon-dev fonts-dejavu fonts-noto-cjk fonts-noto-color-emoji \
+            dbus-x11 at-spi2-core gir1.2-atspi-2.0 python3-gi xvfb xauth xdotool openbox x11-utils
+      - name: Fetch locked sources and native archives
+        run: |
+          fetch_locked() {
+            for delay in 0 5 15; do
+              sleep "$delay"
+              if "$DRIVER" pm fetch --locked "$@"; then return 0; fi
+            done
+            return 1
+          }
+          fetch_locked --purpose test
+          fetch_locked --examples
+          fetch_locked --examples --purpose test
+      - name: Check the editor and build both demos
+        run: |
+          git ls-files -z -- '*.scoop' | xargs -0 "$DRIVER" fmt --check
+          "$DRIVER" check . --tests --release --frozen
+          "$DRIVER" build . --examples --release --frozen
+      - if: runner.os == 'Linux'
+        name: Exercise native windows, input and accessibility
+        env:
+          SCOOP_WINDOW_BACKEND: x11
+          GDK_BACKEND: x11
+          GTK_A11Y: atspi
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          # Always-on-top test windows require a window manager. Accessibility
+          # providers need their own session bus, including in the window tests.
+          export XDG_RUNTIME_DIR
+          XDG_RUNTIME_DIR=$(mktemp -d)
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24 +extension GLX" bash -euo pipefail -c '
+            openbox --sm-disable &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            for _ in {1..100}; do
+              if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"; then break; fi
+              kill -0 "$wm"
+              sleep 0.1
+            done
+            xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"
+            scoop test . --release --frozen
+          '
+          # Scoop emits the executable and its test directory on stderr.
+          scoop test . --release --frozen --message-format=json --list > "$RUNNER_TEMP/editor-tests.jsonl" 2>&1
+          /usr/bin/python3 validation/desktop.py --listing "$RUNNER_TEMP/editor-tests.jsonl"
+      - if: runner.os != 'Linux'
+        name: Run suites that do not require Metal or D3D12
+        run: |
+          for suite in tests/*.scoop; do
+            case "$suite" in
+              tests/*window.scoop|tests/*viewport.scoop) continue ;;
+            esac
+            "$DRIVER" test . --release --frozen --filter "($suite)"
+          done
+      - name: Exercise the Playground and Review examples
+        run: |
+          "$DRIVER" test . --example playground --release --frozen
+          "$DRIVER" test . --example review --release --frozen
+
+  candidate:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-registry
+      - name: Package the Cone and check its release tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          # Package only the editor checkout. The registry tools are separate repositories.
+          mkdir "$RUNNER_TEMP/editor"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/editor"
+          scoop-pm package "$RUNNER_TEMP/editor" --offline --target-dir "$RUNNER_TEMP/packages"
+          scoop-pm registry init --root candidate
+          scoop-pm registry add --root candidate "$RUNNER_TEMP"/packages/package/scoop/scoop.ui.editor/*.tar.zst
+          expected=$(jq -r '"\(.group)/\(.name)/v\(.versions[0].version)"' candidate/packages/scoop/scoop.ui.editor.json)
+          echo "Packaged $expected"
+          if [[ -n "$TAG" && "$TAG" != "$expected" ]]; then
+            echo "::error::Expected release tag $expected"
+            exit 1
+          fi
+      - name: Test publication, retries and conflicts in a local S3 bucket
+        run: |
+          python -m pip install 'moto[s3]>=5.1,<6'
+          python tools/scripts/registry/test_publication.py compiler/tooling/registry candidate
+      - uses: actions/upload-artifact@v7
+        with:
+          name: registry-candidate
+          path: candidate/
+          if-no-files-found: error
+          compression-level: 0
