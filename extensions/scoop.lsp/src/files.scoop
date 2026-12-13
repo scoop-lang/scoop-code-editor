@@ -1,0 +1,137 @@
+package scoop.lsp
+
+import scoop.collections.*
+import scoop.json.*
+
+public interface LspFileListener {
+    public fun ready(file: LspFile, capabilities: LspCapabilities)
+    public fun diagnostics(values: Array<LspDiagnostic>)
+    public fun closed()
+}
+
+/** Reserve the URI before initialization; the listener supplies the newest text when ready. */
+public fun LspClient.bind(uri: String, listener: LspFileListener): LspFile {
+    if (uri == "" || files.containsKey(uri))
+        throw IllegalArgumentException(Some("URI is empty or already bound"))
+    if (!acceptsFiles) throw IllegalStateException(Some("Client is closing"))
+    val file = LspFile(this, uri, listener)
+    files.put(uri, file)
+    if (isReady) file.ready(capabilities!!)
+    return file
+}
+
+public fun LspClient.bound(uri: String): LspFileListener? = files[uri]?.listener
+
+public class LspFile internal constructor(
+    private val client: LspClient,
+    public val uri: String,
+    internal val listener: LspFileListener
+) : Closeable {
+    private var number = 0L
+    private var barrier = 0L
+    private var closed = false
+    public val version: Long get() = number
+    public val isOpen: Boolean get() = !closed && number > 0L
+
+    internal fun ready(caps: LspCapabilities) {
+        if (closed) return
+        try {
+            listener.ready(this, caps)
+        } catch (error: Throwable) {
+            close()
+            throw error
+        }
+    }
+
+    private fun advance() {
+        val last = client.versions[uri] ?: 0L
+        if (last >= 2147483647L) throw IllegalStateException(Some("Document version exhausted"))
+        number = last + 1L
+        client.versions.put(uri, number)
+        barrier = client.receipt
+    }
+
+    public fun opened(languageId: String, text: String) {
+        if (!client.isReady || closed || isOpen)
+            throw IllegalStateException(Some("Cannot open document"))
+        advance()
+        if (!client.capabilities!!.openClose) return
+        val document = obj(
+            ("uri", str(uri)),
+            ("languageId", str(languageId)),
+            ("version", num(number)),
+            ("text", str(text))
+        )
+        client.notify("textDocument/didOpen", obj(("textDocument", document)))
+    }
+
+    public fun changed(changes: List<LspChange>) {
+        if (!isOpen) throw IllegalStateException(Some("Document not open"))
+        val sync = client.capabilities!!.sync
+        if (sync == LspSync.Full && (changes.size != 1L || changes[0L].range != None))
+            throw IllegalArgumentException(Some("Full synchronization requires one replacement"))
+        if (sync == LspSync.Incremental && changes.size == 0L)
+            throw IllegalArgumentException(Some("Missing incremental edit"))
+        val values = jsonArray {
+            for (change in changes) {
+                val text = str(change.text)
+                when (change.range) {
+                    case Some(val range) -> add(obj(("range", range.json()), ("text", text)))
+
+                    case None -> {
+                        if (sync == LspSync.Incremental)
+                            throw IllegalArgumentException(Some("Missing edit range"))
+                        add(obj(("text", text)))
+                    }
+                }
+            }
+        }
+        advance()
+        if (sync == LspSync.None) return
+        val document = obj(("uri", str(uri)), ("version", num(number)))
+        client
+            .notify(
+                "textDocument/didChange",
+                obj(("textDocument", document), ("contentChanges", values))
+            )
+    }
+
+    public fun saved(text: () -> String) {
+        if (!isOpen || !client.capabilities!!.save) return
+        val doc = identifier(uri)
+        val params = if (client.capabilities!!.includeText)
+            obj(("textDocument", doc), ("text", str(text())))
+        else
+            obj(("textDocument", doc))
+        client.notify("textDocument/didSave", params)
+    }
+
+    internal fun accepts(version: Long?, ordinal: Long): Boolean = isOpen &&
+        ordinal >
+        barrier &&
+        (version == None || version == Some(number))
+
+    public override fun close() {
+        if (closed) return
+        closed = true
+        client.files.remove(uri)
+        listener.closed()
+        if (number > 0L && !client.isClosed && client.capabilities!!.openClose)
+            client.notify("textDocument/didClose", obj(("textDocument", identifier(uri))))
+    }
+}
+
+internal fun LspClient.diagnostics(message: JsonValue, ordinal: Long) {
+    val params = message.field("params")
+    val file = files[params.field("uri").asString()] ?: return
+    if (!file.accepts(params.optional("version")?.asLong(), ordinal)) return
+    val items = params.field("diagnostics").elements()
+    val values = Array<LspDiagnostic>(items.size) { i ->
+        val item = items[i]
+        LspDiagnostic(
+            item.field("range").range(), item.optional("severity")?.asLong() ?: 1L,
+            item.field("message").asString(), item
+        )
+    }
+    file.listener.diagnostics(values)
+}

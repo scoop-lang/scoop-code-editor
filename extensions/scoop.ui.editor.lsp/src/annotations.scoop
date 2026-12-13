@@ -1,0 +1,169 @@
+package scoop.ui.editor.lsp
+
+import scoop.lsp.*
+import scoop.ui.editor.*
+import scoop.window.Utf8Range
+
+/** The host explicitly chooses when to fetch hints and how to handle resolved lens commands. */
+public fun LspEditor.refreshHints(range: Utf8Range): Boolean = annotations.hints(range)
+
+public fun LspEditor.refreshLenses(run: (LspLens) -> Unit): Boolean = annotations.lenses(run)
+
+private class LensBatch(val entries: MutableArray<LspLens>) {
+    val requests = ArrayList<LspRequest<LspLens>>()
+    var remaining = 0L
+}
+
+internal class Annotations(private val editor: LspEditor) : Closeable {
+    private val binding = editor.binding
+    private val document = binding.document
+    private val hints = editor.state.inlayHints()
+    private val lenses = editor.state.codeLenses()
+    private var hintRequest: LspRequest<Array<LspInlay>>? = None
+    private var lensRequest: LspRequest<Array<LspLens>>? = None
+    private var resolving: LensBatch? = None
+    private var hasHints = false
+    private var hasLenses = false
+
+    fun hints(range: Utf8Range): Boolean {
+        if (editor.isClosed || !binding.isOpen || !binding.client.capabilities!!.inlayHints)
+            return false
+        val snapshot = document.snapshot()
+        val start = snapshot.lspPosition(range.start, binding.encoding) ?: return false
+        val end = snapshot.lspPosition(range.end, binding.encoding) ?: return false
+        hintRequest?.cancel()
+        val request = binding.client.inlayHints(binding.uri, LspRange(start, end))
+        hintRequest = Some(request)
+        request
+            .onComplete { result ->
+                if (hintRequest?.id == Some(request.id)) {
+                    hintRequest = None
+                    if (!editor.isClosed && binding.isOpen && snapshot.version == document.version)
+                        when (result) {
+                            case Success(val values) -> showHints(snapshot, values)
+                            case Failure(_) -> Unit
+                        }
+                }
+            }
+        return true
+    }
+
+    private fun showHints(snapshot: CodeSnapshot, values: Array<LspInlay>) {
+        val items = ArrayList<CodeInlayHint>()
+        for (hint in values) {
+            val offset = snapshot.lspOffset(hint.position, binding.encoding) ?: return
+            val text = try {
+                CodeInlayText(hint.label)
+            } catch (_: IllegalArgumentException) {
+                return
+            }
+            items.add(CodeInlayHint(offset, CodeInlaySide.Before, text))
+        }
+        hasHints = hints.set(snapshot.version, items) && items.size > 0L
+    }
+
+    fun lenses(run: (LspLens) -> Unit): Boolean {
+        if (editor.isClosed || !binding.isOpen || !binding.client.capabilities!!.codeLens)
+            return false
+        val snapshot = document.snapshot()
+        cancelLenses()
+        val request = binding.client.codeLenses(binding.uri)
+        lensRequest = Some(request)
+        request
+            .onComplete { result ->
+                if (lensRequest?.id == Some(request.id)) {
+                    lensRequest = None
+                    if (!editor.isClosed && binding.isOpen && snapshot.version == document.version)
+                        when (result) {
+                            case Success(val values) -> resolve(snapshot, values, run)
+                            case Failure(_) -> Unit
+                        }
+                }
+            }
+        return true
+    }
+
+    private fun resolve(snapshot: CodeSnapshot, values: Array<LspLens>, run: (LspLens) -> Unit) {
+        val batch = LensBatch(values.toMutableArray())
+        if (binding.client.capabilities!!.resolveLens) {
+            for (item in values)
+                if (item.title == None) batch.remaining += 1L
+        }
+        if (batch.remaining == 0L) {
+            showLenses(snapshot, values, run)
+            return
+        }
+        resolving = Some(batch)
+        for (i in 0L..<values.size) {
+            if (values[i].title != None) continue
+            if (editor.isClosed || !binding.isOpen) return
+            val job = binding.client.resolveLens(values[i])
+            batch.requests.add(job)
+            job
+                .onComplete { reply ->
+                    if (active(batch) && document.version == snapshot.version) {
+                        when (reply) {
+                            case Success(val item) -> batch.entries[i] = item
+                            case Failure(_) -> Unit
+                        }
+                        batch.remaining -= 1L
+                        if (batch.remaining == 0L) {
+                            resolving = None
+                            showLenses(snapshot, batch.entries.toArray(), run)
+                        }
+                    }
+                }
+        }
+    }
+
+    private fun active(batch: LensBatch): Boolean {
+        val current = resolving ?: return false
+        return current === batch
+    }
+
+    private fun showLenses(snapshot: CodeSnapshot, values: Array<LspLens>, run: (LspLens) -> Unit) {
+        val items = ArrayList<CodeLens>()
+        for (lens in values) {
+            val title = lens.title ?: continue
+            val range = snapshot.lspRange(lens.range, binding.encoding) ?: return
+            val action = CodeLensAction(
+                title,
+                { _ ->
+                    if (!editor.isClosed && binding.isOpen && snapshot.version == document.version)
+                        run(lens)
+                }
+            )
+            items.add(CodeLens(range, CodeLensContent.Ready(action)))
+        }
+        hasLenses = lenses.set(snapshot.version, items) && items.size > 0L
+    }
+
+    private fun cancelLenses() {
+        lensRequest?.cancel()
+        lensRequest = None
+        val batch = resolving ?: return
+        resolving = None
+        for (job in batch.requests)
+            job.cancel()
+    }
+
+    private fun cancel() {
+        hintRequest?.cancel()
+        hintRequest = None
+        cancelLenses()
+    }
+
+    fun invalidate() {
+        cancel()
+        if (hasHints) hints.set(document.version, [])
+        if (hasLenses) lenses.set(document.version, [])
+        hasHints = false
+        hasLenses = false
+    }
+
+    public override fun close() {
+        cancel()
+        hints.close()
+        lenses.close()
+    }
+}

@@ -1,0 +1,39 @@
+package scoop.lsp
+
+import scoop.collections.*
+
+public struct LspError(val code: Long, val message: String)
+
+public enum LspResult<T> {
+    Success(val value: T), Failure(val error: LspError)
+}
+
+/** A request is completed once on the connection's owning thread, including cancellation. */
+public class LspRequest<T> internal constructor(public val id: Long, private val owner: LspClient) {
+    private val listeners = ArrayList<(LspResult<T>) -> Unit>()
+    private var outcome: LspResult<T>? = None
+    public val result: LspResult<T>? get() = outcome
+    public val isPending: Boolean
+        get() = when (outcome) {
+            case None -> true;
+            case Some(_) -> false
+        }
+
+    public fun onComplete(callback: (LspResult<T>) -> Unit) {
+        when (outcome) {
+            case Some(val value) -> callback(value)
+            case None -> listeners.add(callback)
+        }
+    }
+
+    internal fun finish(value: LspResult<T>) {
+        outcome = Some(value)
+        for (listener in listeners)
+            listener(value)
+        listeners.clear()
+    }
+
+    public fun cancel() {
+        if (isPending) owner.cancel(id)
+    }
+}

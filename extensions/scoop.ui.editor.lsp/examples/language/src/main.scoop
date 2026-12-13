@@ -1,0 +1,129 @@
+package scoop.examples.language
+
+import scoop.ui.*
+import scoop.ui.component.*
+import scoop.ui.editor.*
+import scoop.ui.editor.lsp.*
+import scoop.ui.style.Insets
+import scoop.ui.style.ThemeMode
+import scoop.ui.style.ThemeSource
+import scoop.ui.style.shadcn.shadcnTheme
+import scoop.window.*
+
+private class Workspace(private val session: LanguageSession, scope: ComponentScope) :
+    Component(scope) {
+    private val light = codeEditor(session.left)
+    private val dark = codeEditor(session.right)
+    public override fun render(): View {
+        val s = session
+        val left = light
+        val right = dark
+        val status = label(s.status.value)
+        val actions = row {
+            padding = Insets(14.0, 10.0, 14.0, 10.0)
+            spacing = 8.0
+            alignment = CrossAlignment.Center
+            item(status) { grow = 1.0 }
+            button(
+                "左栏悬停",
+                {
+                    s.primary.showHover();
+                    Unit
+                }
+            )
+            button(
+                "转到定义",
+                {
+                    s.primary.goToDefinition();
+                    Unit
+                }
+            )
+            button(
+                "补全",
+                {
+                    s.primary.complete();
+                    Unit
+                }
+            )
+            button(
+                "更新折叠",
+                {
+                    s.binding.refreshFolds();
+                    Unit
+                }
+            )
+            button("关闭语言服务", { s.stop {} })
+        }
+        val panes = row {
+            alignment = CrossAlignment.Stretch
+            item(left) {
+                basis = FlexBasis.Fixed(0.0);
+                grow = 1.0
+            }
+            item(right) {
+                basis = FlexBasis.Fixed(0.0);
+                grow = 1.0
+            }
+        }
+        return column {
+            alignment = CrossAlignment.Stretch
+            add(actions)
+            item(panes) {
+                basis = FlexBasis.Fixed(0.0);
+                grow = 1.0
+            }
+        }
+    }
+}
+
+private class Demo : Closeable {
+    private var session: LanguageSession? = None
+
+    fun run() {
+        UiHost(onRootError = { _, error -> throw error }) { host, app, event ->
+            when (event) {
+                case Resumed -> {
+                    val proxy = app.proxy()
+                    val workspace = LanguageSession(proxy.lspDispatcher())
+                    session = Some(workspace)
+                    val window = app
+                        .createWindow(
+                            windowAttributes {
+                                title = "Scoop · TextMate + LSP"
+                                size = LogicalSize(1110.0, 560.0)
+                            }
+                        )
+                    host.attach(window, { scope -> Workspace(workspace, scope) })
+                    window.requestFocus()
+                    proxy.post { _ -> workspace.left.requestFocus() }
+                }
+
+                case Window(_, WindowEvent.CloseRequested) -> {
+                    val proxy = app.proxy()
+                    val workspace = session!!
+                    if (workspace.client.isReady)
+                        workspace
+                            .stop {
+                                proxy.post { owner -> owner.requestExit() };
+                                Unit
+                            }
+                    else
+                        app.requestExit()
+                }
+
+                else -> Unit
+            }
+        }
+            .use { host -> Application().run(host) }
+    }
+
+    public override fun close() {
+        session?.close()
+    }
+}
+
+fun main() {
+    context(ThemeSource(shadcnTheme(ThemeMode.Light))) {
+        Demo().use { demo -> demo.run() }
+    }
+}

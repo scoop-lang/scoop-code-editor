@@ -1,0 +1,251 @@
+package scoop.lsp
+
+import scoop.collections.*
+import scoop.json.*
+import scoop.test.*
+
+private class Peer {
+    val sent = ArrayList<JsonValue>()
+    val client = LspClient(
+        { msg ->
+            sent.add(msg);
+            Unit
+        }
+    )
+    val last: JsonValue get() = sent[sent.size - 1L]
+    fun deliver(value: JsonValue) {
+        client.delivery(value)()
+    }
+    fun respond(id: Long, value: JsonValue) {
+        deliver(obj(("jsonrpc", str("2.0")), ("id", num(id)), ("result", value)))
+    }
+    fun start(caps: String = "{}") {
+        val init = client.initialize()
+        assertEquals("initialize", last.field("method").asString())
+        val positions = last
+            .field("params")
+            .field("capabilities")
+            .field("general")
+            .field("positionEncodings")
+        assertEquals("utf-8", positions[0L].asString())
+        assertEquals("utf-16", positions[1L].asString())
+        respond(init.id, obj(("capabilities", Json.parse(caps))))
+        assertEquals("initialized", last.field("method").asString())
+        assertTrue(client.isReady)
+    }
+}
+
+private val point = LspPosition(0L, 3L)
+
+private val uri = "file:///tmp/hello.scoop"
+
+internal fun <T> LspRequest<T>.value(): T {
+    return when (result!!) {
+        case Success(val item) -> item
+        case Failure(val error) -> throw IllegalStateException(Some(error.message))
+    }
+}
+
+internal fun <T> LspRequest<T>.code(): Long {
+    return when (result!!) {
+        case Success(_) -> throw IllegalStateException(Some("Expected failure"))
+        case Failure(val error) -> error.code
+    }
+}
+
+@Test
+private class ClientTests {
+    @Test
+    fun failingTheInitializedWriteDoesNotReviveTheClosedClient() {
+        val client = LspClient(
+            { message ->
+                if (message.field("method").asString() == "initialized")
+                    throw IllegalStateException(Some("broken pipe"))
+            }
+        )
+        val init = client.initialize()
+        client
+            .delivery(
+                obj(
+                    ("jsonrpc", str("2.0")), ("id", num(init.id)),
+                    ("result", obj(("capabilities", obj())))
+                )
+            )()
+        assertTrue(client.isClosed)
+        assertFalse(client.isReady)
+        assertEquals(Some("broken pipe"), client.error?.message)
+    }
+
+    @Test
+    fun malformedDiagnosticsTerminateTheSessionWithoutLeakingPendingRequests() {
+        val peer = Peer()
+        peer.start()
+        val wait = peer.client.hover(uri, point)
+        peer
+            .deliver(
+                Json
+                    .parse(
+                        """{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{}}"""
+                    )
+            )
+        assertTrue(peer.client.isClosed)
+        assertEquals(-32097L, wait.code())
+    }
+
+    @Test
+    fun negotiatesOptionsAndRejectsUnrequestedEncodings() {
+        val peer = Peer()
+        peer
+            .start(
+                """{"positionEncoding":"utf-8","textDocumentSync":{"openClose":true,"change":2,"save":{"includeText":true}},
+          "hoverProvider":{},"definitionProvider":true,"completionProvider":{"triggerCharacters":["."]}}"""
+            )
+        val caps = peer.client.capabilities!!
+        assertEquals(LspEncoding.Utf8, caps.encoding)
+        assertEquals(LspSync.Incremental, caps.sync)
+        assertTrue(
+            caps.openClose &&
+                caps.includeText &&
+                caps.save &&
+                caps.hover &&
+                caps.definition &&
+                caps.completion
+        )
+        val second = Peer()
+        val start = second.client.initialize(preferred = LspEncoding.Utf16)
+        second.respond(start.id, Json.parse("""{"capabilities":{"positionEncoding":"utf-8"}}"""))
+        assertEquals(-32603L, start.code())
+        assertTrue(second.client.isClosed)
+    }
+
+    @Test
+    fun routesOutOfOrderRepliesAndCompletesCancelledRequestsOnlyOnce() {
+        val peer = Peer()
+        peer.start()
+        val client = peer.client
+        assertEquals(LspEncoding.Utf16, client.capabilities!!.encoding)
+        val first = client.hover(uri, point)
+        val cancelled = client.definition(uri, point)
+        val calls = ArrayList<Long>()
+        cancelled
+            .onComplete { _ ->
+                calls.add(cancelled.id);
+                Unit
+            }
+        val last = client.hover(uri, point)
+        cancelled.cancel()
+        cancelled.cancel()
+        assertEquals("$/cancelRequest", peer.last.field("method").asString())
+        assertEquals(cancelled.id, peer.last.field("params").field("id").asLong())
+        peer
+            .respond(
+                last.id,
+                Json.parse("""{"contents":["late",{"language":"scoop","value":"word"}]}""")
+            )
+        peer.respond(cancelled.id, JsonValue.nullValue())
+        assertTrue(first.isPending)
+        assertEquals(-32800L, cancelled.code())
+        assertEquals(1L, calls.size)
+        assertEquals(Some("late\n\nword"), last.value()?.text)
+        peer
+            .deliver(
+                obj(
+                    ("jsonrpc", str("2.0")),
+                    ("id", num(first.id)),
+                    ("error", obj(("code", num(-32601L)), ("message", str("missing"))))
+                )
+            )
+        assertEquals(-32601L, first.code())
+
+        first
+            .onComplete { _ ->
+                calls.add(first.id);
+                Unit
+            }
+        assertEquals(first.id, calls[1L])
+    }
+
+    @Test
+    fun unknownNotificationsAreIgnoredAndUnknownRequestsPreserveStringId() {
+        val peer = Peer()
+        peer.start()
+        peer.deliver(Json.parse("""{"jsonrpc":"2.0","method":"window/logMessage"}"""))
+        assertEquals(2L, peer.sent.size)
+        peer.deliver(Json.parse("""{"jsonrpc":"2.0","id":"abc","method":"workspace/applyEdit"}"""))
+        assertEquals("abc", peer.last.field("id").asString())
+        assertEquals(-32601L, peer.last.field("error").field("code").asLong())
+        val stop = peer.client.shutdown()
+        assertEquals("shutdown", peer.last.field("method").asString())
+        peer.respond(stop.id, JsonValue.nullValue())
+        assertEquals("exit", peer.last.field("method").asString())
+        assertTrue(peer.client.isClosed)
+    }
+
+    @Test
+    fun disconnectFinishesAllRequestsAndRejectsFurtherWork() {
+        val peer = Peer()
+        peer.start()
+        val a = peer.client.hover(uri, point)
+        val b = peer.client.definition(uri, point)
+        peer.client.disconnected("exit")
+        assertEquals(-32097L, a.code())
+        assertEquals(-32097L, b.code())
+        peer.respond(a.id, JsonValue.nullValue())
+        assertEquals(-32097L, a.code())
+        assertFailsWith<IllegalStateException> { peer.client.hover(uri, point) }
+        peer.client.close()
+    }
+
+    @Test
+    fun decodesLocationsCompletionListsAndOptionalFeatures() {
+        val peer = Peer()
+        peer.start()
+        val client = peer.client
+        val def = client.definition(uri, point)
+        val range = """{"start":{"line":1,"character":2},"end":{"line":1,"character":3}}"""
+        peer
+            .respond(
+                def.id,
+                Json.parse("""[{"targetUri":"x","targetSelectionRange":""" + range + "}]")
+            )
+        assertEquals("x", def.value()[0L].uri)
+        assertEquals(LspPosition(1L, 2L), def.value()[0L].range.start)
+        val list = client.completion(uri, point)
+        peer
+            .respond(
+                list.id,
+                Json
+                    .parse(
+                        """{"isIncomplete":false,"items":[{"label":"label","insertText":"insert"},
+            {"label":"snippet","insertTextFormat":2},{"label":"withCommand","command":{"command":"run"}}]}"""
+                    )
+            )
+        assertEquals(1L, list.value().size)
+        assertEquals("insert", list.value()[0L].insertText)
+        val hints = client.inlayHints(uri, LspRange(point, point))
+        peer
+            .respond(
+                hints.id,
+                Json
+                    .parse(
+                        """[{"position":{"line":1,"character":2},"label":[{"value":"x"},{"value":"y"}]}]"""
+                    )
+            )
+        assertEquals("xy", hints.value()[0L].label)
+        val folds = client.foldingRanges(uri)
+        peer.respond(folds.id, Json.parse("""[{"startLine":2,"endLine":4}]"""))
+        assertEquals(4L, folds.value()[0L].last)
+        val lens = client.codeLenses(uri)
+        peer
+            .respond(
+                lens.id,
+                Json
+                    .parse(
+                        """[{"range":""" +
+                            range +
+                            ""","command":{"title":"test","command":"view"}}]"""
+                    )
+            )
+        assertEquals(Some("test"), lens.value()[0L].title)
+    }
+}

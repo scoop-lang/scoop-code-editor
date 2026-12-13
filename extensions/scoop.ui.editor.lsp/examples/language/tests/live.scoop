@@ -1,0 +1,114 @@
+package scoop.examples.language
+
+import scoop.collections.*
+import scoop.lsp.*
+import scoop.platform.concurrent.*
+import scoop.platform.time.*
+import scoop.test.*
+import scoop.text.*
+import scoop.time.*
+import scoop.ui.editor.*
+import scoop.ui.editor.lsp.*
+import scoop.window.Utf8Range
+
+// Exercise exactly the example's dispatch boundary without starting a window.
+private class EventLoop : Closeable {
+    private val tasks = ArrayDeque<() -> Unit>()
+    private val lock = Mutex()
+    private val ready = ConditionVariable(lock)
+    fun post(job: () -> Unit): Boolean = lock
+        .withLock {
+            tasks.addLast(job)
+            ready.signal()
+            true
+        }
+    fun until(description: String, done: () -> Boolean) {
+        val deadline = MonotonicTimeSource.now() + 20.seconds()
+        while (!done()) {
+            val next = lock
+                .withLock {
+                    while (tasks.size == 0L && MonotonicTimeSource.now() < deadline)
+                        ready.await(deadline - MonotonicTimeSource.now())
+                    tasks.removeFirstOrNone()
+                } ?:
+                fail(Some("Missing server response: " + description))
+            next()
+        }
+    }
+    public override fun close() {
+        ready.dispose();
+        lock.dispose()
+    }
+}
+
+private fun CodeDocument.line(n: Long): String = read(lineRange(n))
+
+@Test
+private class LanguageTests {
+    @Test
+    fun realConeHoverDefinitionCompletionDiagnosticsAndLocalEditingAfterExit() {
+        EventLoop()
+            .use { loop ->
+                LanguageSession({ task -> loop.post(task) })
+                    .use { session ->
+                        val doc = session.document
+                        val view = session.primary
+                        val file = session.binding
+                        val left = session.left
+                        loop.until("initialize") { file.isOpen || session.client.isClosed }
+                        assertEquals(None, session.client.error?.message)
+                        assertEquals("keyword", doc.lineTokens(2L)[0L].category)
+                        assertTrue(view.showHover())
+                        loop.until("hover") { view.hoverText != None }
+                        assertTrue(view.hoverText!!.contains("greet(name: String)"))
+                        assertTrue(view.goToDefinition())
+                        loop
+                            .until("definition") {
+                                left.selections.primary.range.start == doc.lineRange(2L).start + 11L
+                            }
+                        assertEquals("greet", doc.read(left.selections.primary.range))
+                        assertTrue(file.refreshFolds())
+                        left.setSelections([CodeSelection.caret(doc.lineRange(9L).start + 22L)])
+                        assertTrue(view.complete())
+                        loop.until("completion") { view.suggestions.size > 0L }
+                        var choice = -1L
+                        for (i in 0L..<view.suggestions.size)
+                            if (view.suggestions[i].label == "byteLength") choice = i
+                        assertTrue(choice >= 0L)
+                        assertEquals(CodeEditResult.Applied, view.acceptCompletion(choice))
+                        assertTrue(session.right.document.line(9L).contains("message.byteLength"))
+                        assertEquals(CodeEditResult.Applied, session.right.undo())
+                        assertTrue(doc.line(9L).contains("message.charLength"))
+                        val at = doc.lineRange(9L).start + 20L
+                        val broken = CodeEdit(Utf8Range(at, at + 10L), "")
+                        assertEquals(CodeEditResult.Applied, doc.applyEdits(doc.version, [broken]))
+                        loop.until("diagnostics") { file.diagnostics.size > 0L }
+                        assertEquals(CodeEditResult.Applied, left.undo())
+                        assertEquals(0L, file.diagnostics.size)
+                        val local = doc.diagnostics("sample")
+                        local
+                            .set(
+                                doc.version,
+                                [
+                                    CodeDiagnostic(
+                                        Utf8Range(0L, 7L),
+                                        CodeDiagnosticSeverity.Info,
+                                        "local"
+                                    )
+                                ]
+                            )
+                        session.right.close()
+                        assertTrue(file.isOpen)
+                        session.stop {}
+                        loop.until("shutdown") { session.client.isClosed }
+                        assertEquals(None, session.client.error?.message)
+                        val marker = doc.diagnosticsAt(0L)[0L].detail
+                        assertEquals("sample", marker.owner)
+                        assertEquals("local", marker.message)
+                        assertEquals("keyword", doc.lineTokens(2L)[0L].category)
+                        assertEquals(CodeEditResult.Applied, left.typeText("x"))
+                        local.close()
+                    }
+            }
+    }
+}

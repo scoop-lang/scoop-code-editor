@@ -1,0 +1,130 @@
+package scoop.lsp
+
+import scoop.json.*
+import scoop.collections.*
+
+private fun at(uri: String, point: LspPosition): JsonValue = obj(
+    ("textDocument", identifier(uri)),
+    ("position", point.json())
+)
+
+private fun fileParams(uri: String): JsonValue = obj(("textDocument", identifier(uri)))
+
+private fun JsonValue.items(): Array<JsonValue> = if (kind == JsonValueKind.Null) [] else elements()
+
+private fun JsonValue.plain(): String = if (kind == JsonValueKind.String)
+    asString()
+else
+    field("value").asString()
+
+public fun LspClient.hover(uri: String, point: LspPosition): LspRequest<LspHover?> = request<
+    LspHover?
+>("textDocument/hover", at(uri, point)) { result ->
+    if (result.kind == JsonValueKind.Null)
+        None
+    else {
+        val contents = result.field("contents")
+        val text = if (contents.kind == JsonValueKind.Array)
+            contents.elements().joinToString("\n\n") { item -> item.plain() }
+        else
+            contents.plain()
+        Some(LspHover(text, result.optional("range")?.range()))
+    }
+}
+
+private fun JsonValue.location(): LspLocation {
+    if (containsKey("targetUri"))
+        return LspLocation(field("targetUri").asString(), field("targetSelectionRange").range())
+    return LspLocation(field("uri").asString(), field("range").range())
+}
+
+public fun LspClient.definition(uri: String, point: LspPosition): LspRequest<Array<LspLocation>> =
+    request("textDocument/definition", at(uri, point)) { result ->
+        val targets = if (result.kind == JsonValueKind.Object) [result] else result.items()
+        Array<LspLocation>(targets.size) { i -> targets[i].location() }
+    }
+
+private fun JsonValue.edit(): LspTextEdit = LspTextEdit(
+    field("range").range(),
+    field("newText").asString()
+)
+
+private fun JsonValue.completions(): Array<LspCompletion> {
+    val list = if (kind == JsonValueKind.Object) field("items").elements() else items()
+    val result = ArrayList<LspCompletion>()
+    for (item in list) {
+        // No snippet expansion, command execution or InsertReplaceEdit was advertised.
+        if ((item.optional("insertTextFormat")?.asLong() ?: 1L) != 1L || item.containsKey("command")
+        )
+            continue
+        val label = item.field("label").asString()
+        val edit = item.optional("textEdit")
+        if (edit?.containsKey("range") == Some(false)) continue
+        val added = item.optional("additionalTextEdits")?.elements() ?: []
+        val edits = Array<LspTextEdit>(added.size) { i -> added[i].edit() }
+        when (edit) {
+            case Some(val value) -> {
+                val main = value.edit()
+                result.add(LspCompletion(label, main.text, Some(main.range), edits))
+            }
+
+            case None ->
+                result
+                    .add(
+                        LspCompletion(
+                            label,
+                            item.optional("insertText")?.asString() ?: label,
+                            None,
+                            edits
+                        )
+                    )
+        }
+    }
+    return result.toArray()
+}
+
+public fun LspClient.completion(uri: String, point: LspPosition): LspRequest<Array<LspCompletion>> =
+    request("textDocument/completion", at(uri, point)) { result -> result.completions() }
+
+public fun LspClient.foldingRanges(uri: String): LspRequest<Array<LspFold>> = request(
+    "textDocument/foldingRange",
+    fileParams(uri)
+) { result ->
+    val entries = result.items()
+    Array<LspFold>(entries.size) { i ->
+        val item = entries[i]
+        LspFold(item.field("startLine").asLong(), item.field("endLine").asLong())
+    }
+}
+
+public fun LspClient.inlayHints(uri: String, range: LspRange): LspRequest<Array<LspInlay>> =
+    request(
+        "textDocument/inlayHint",
+        obj(("textDocument", identifier(uri)), ("range", range.json()))
+    ) { result ->
+        val entries = result.items()
+        Array<LspInlay>(entries.size) { i ->
+            val item = entries[i]
+            val label = item.field("label")
+            val text = if (label.kind == JsonValueKind.Array)
+                label.elements().joinToString("") { part -> part.plain() }
+            else
+                label.asString()
+            LspInlay(item.field("position").position(), text)
+        }
+    }
+
+private fun JsonValue.lens(): LspLens = LspLens(field("range").range(), this)
+
+public fun LspClient.codeLenses(uri: String): LspRequest<Array<LspLens>> = request(
+    "textDocument/codeLens",
+    fileParams(uri)
+) { result ->
+    val values = result.items()
+    Array<LspLens>(values.size) { i -> values[i].lens() }
+}
+
+public fun LspClient.resolveLens(value: LspLens): LspRequest<LspLens> = request(
+    "codeLens/resolve",
+    value.raw
+) { result -> result.lens() }

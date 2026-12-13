@@ -1,0 +1,73 @@
+package scoop.ui.editor.lsp
+
+import scoop.lsp.*
+import scoop.test.*
+import scoop.ui.editor.*
+import scoop.window.Utf8Range
+
+internal fun span(a: Long, b: Long): LspRange = LspRange(LspPosition(0L, a), LspPosition(0L, b))
+
+@Test
+private class PositionTests {
+    @Test
+    fun emojiCrLfAndCjkRoundTripOnlyAtRepresentableBoundaries() {
+        val snap = CodeDocument("A🙂中\r\nB").snapshot()
+        for (encoding in [LspEncoding.Utf8, LspEncoding.Utf16]) {
+            val utf8 = encoding == LspEncoding.Utf8
+            assertEquals(
+                Some(LspPosition(0L, if (utf8) 5L else 3L)),
+                snap.lspPosition(5L, encoding)
+            )
+            assertEquals(
+                Some(LspPosition(0L, if (utf8) 8L else 4L)),
+                snap.lspPosition(8L, encoding)
+            )
+            assertEquals(None, snap.lspPosition(9L, encoding))
+            assertEquals(Some(LspPosition(1L, 0L)), snap.lspPosition(10L, encoding))
+            for (offset in [0L, 1L, 5L, 8L, 10L, 11L])
+                assertEquals(
+                    Some(offset),
+                    snap.lspOffset(snap.lspPosition(offset, encoding)!!, encoding)
+                )
+            assertEquals(None, snap.lspOffset(LspPosition(0L, 2L), encoding))
+            assertEquals(None, snap.lspOffset(LspPosition(2L, 0L), encoding))
+            assertEquals(None, snap.lspOffset(LspPosition(1L, -1L), encoding))
+            assertEquals(Some(8L), snap.lspOffset(LspPosition(0L, 100L), encoding))
+            assertEquals(None, snap.lspRange(span(1L, 0L), encoding))
+        }
+    }
+
+    @Test
+    fun allEditsValidateBeforeCommitAndInsertionsAtOnePointKeepWireOrder() {
+        val doc = CodeDocument("a🙂b")
+        val snap = doc.snapshot()
+        val encoding = LspEncoding.Utf16
+        CodeEditorState(doc)
+            .use { editor ->
+                val a = LspTextEdit(span(0L, 0L), "A")
+                val b = LspTextEdit(span(0L, 0L), "B")
+                val c = LspTextEdit(span(3L, 4L), "C")
+                assertEquals(
+                    CodeEditResult.Invalid,
+                    editor.applyLspEdits(snap, encoding, [a, LspTextEdit(span(2L, 3L), "x")])
+                )
+                assertEquals(
+                    CodeEditResult.Invalid,
+                    editor.applyLspEdits(snap, encoding, [a, c, LspTextEdit(span(1L, 4L), "x")])
+                )
+                assertEquals(0L, doc.version)
+                editor.readOnly = true
+                assertEquals(CodeEditResult.ReadOnly, editor.applyLspEdits(snap, encoding, [a]))
+                editor.readOnly = false
+                assertEquals(
+                    CodeEditResult.Applied,
+                    editor.applyLspEdits(snap, encoding, [c, a, b])
+                )
+                assertEquals("ABa🙂C", doc.read(Utf8Range(0L, doc.byteLength)))
+                assertEquals(CodeEditResult.Stale, editor.applyLspEdits(snap, encoding, [a]))
+                assertEquals(CodeEditResult.Applied, editor.undo())
+                assertEquals("a🙂b", doc.snapshot().text())
+                assertFalse(editor.canUndo)
+            }
+    }
+}

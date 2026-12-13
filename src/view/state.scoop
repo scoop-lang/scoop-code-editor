@@ -10,6 +10,7 @@ internal struct RevealRequest(val position: TextPosition, val center: Boolean)
 public class CodeEditorState public constructor(public val document: CodeDocument) : Closeable {
     internal val identity = EditorIdentity()
     internal val selectionEvents = EditorSignal<CodeSelections>()
+    private val closeEvents = EditorSignal<Unit>()
     internal var closed = false
     private var current = CodeSelections([CodeSelection.caret(0L)])
     public val selections: CodeSelections get() = current
@@ -142,6 +143,12 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
     public fun onSelectionChange(listener: (CodeSelections) -> Unit): Closeable = selectionEvents
         .listen(listener)
 
+    /** Release view-owned work when this view closes, independently of the document. */
+    public fun onClose(listener: () -> Unit): Closeable {
+        if (closed) throw IllegalStateException(Some("editor is closed"))
+        return closeEvents.listen { _ -> listener() }
+    }
+
     public fun setSelections(values: List<CodeSelection>, primaryIndex: Long = 0L) = select(
         CodeSelections(values, primaryIndex),
         None
@@ -181,6 +188,8 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
     public override fun close() {
         if (closed) return
         closed = true
+        val failure = closeEvents.deliver(Unit)
+        closeEvents.clear()
         breakUndoGroup()
         document.detach(this)
         mounted?.stateClosed()
@@ -196,5 +205,9 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
         widgetList.value = []
         selectionEvents.clear()
         viewportEvents.clear()
+        when (failure) {
+            case Some(val error) -> throw error
+            case None -> return
+        }
     }
 }

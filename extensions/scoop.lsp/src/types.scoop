@@ -1,0 +1,70 @@
+package scoop.lsp
+
+import scoop.json.JsonValue
+
+public enum LspEncoding {
+    Utf8, Utf16
+}
+
+public enum LspSync {
+    None, Full, Incremental
+}
+
+public struct LspPosition(val line: Long, val character: Long)
+
+public struct LspRange(val start: LspPosition, val end: LspPosition)
+
+public struct LspLocation(val uri: String, val range: LspRange)
+
+public struct LspTextEdit(val range: LspRange, val text: String)
+
+public struct LspChange(val range: LspRange?, val text: String)
+
+public struct LspDiagnostic(
+    val range: LspRange,
+    val severity: Long,
+    val message: String,
+    val raw: JsonValue
+)
+
+public struct LspHover(val text: String, val range: LspRange?)
+
+public struct LspFold(val first: Long, val last: Long)
+
+public struct LspInlay(val position: LspPosition, val label: String)
+
+/** A missing command may be resolved by the server when it offers codeLens/resolve. */
+public class LspLens internal constructor(public val range: LspRange, internal val raw: JsonValue) {
+    public val command: JsonValue? = raw.optional("command")
+    public val title: String? = command?.field("title")?.asString()
+}
+
+public struct LspCompletion(
+    val label: String,
+    val insertText: String,
+    val range: LspRange?,
+    val additionalEdits: Array<LspTextEdit>
+)
+
+public class LspCapabilities internal constructor(
+    public val encoding: LspEncoding,
+    public val sync: LspSync,
+    public val openClose: Boolean,
+    public val save: Boolean,
+    public val includeText: Boolean,
+    public val hover: Boolean,
+    public val definition: Boolean,
+    public val completion: Boolean,
+    public val folding: Boolean,
+    public val inlayHints: Boolean,
+    public val codeLens: Boolean,
+    public val resolveLens: Boolean
+)
+
+public class LspProtocolException public constructor(public val detail: String) :
+    Exception(Some(detail))
+
+internal fun Throwable.reason(): String? {
+    val e = this as? Exception ?: return None
+    return e.message
+}

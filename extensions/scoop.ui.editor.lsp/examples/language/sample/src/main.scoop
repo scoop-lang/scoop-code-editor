@@ -1,0 +1,11 @@
+package scoop.examples.greeting
+
+public fun greet(name: String): String {
+    return "你好，" + name
+}
+
+fun main() {
+    val message = greet("Scoop")
+    println(message)
+    println(message.charLength)
+}
