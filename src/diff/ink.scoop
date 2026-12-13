@@ -1,0 +1,166 @@
+package scoop.ui.editor
+
+import scoop.graphics.*
+import scoop.surface.*
+import scoop.ui.*
+import scoop.ui.component.*
+import scoop.ui.style.Theme
+import scoop.window.*
+import scoop.window.accessibility.*
+
+internal class DiffInk(val view: CodeDiffState, val theme: Props<Theme>, scope: ComponentScope) :
+    Element<DiffFrame>(scope) {
+    val area = scope.createArea(focusable = true) { c, e -> input(c, e) }
+    val focus = scope.focusTarget(area)
+    val viewport = scope.scrollViewport(view.scroll)
+    private val oldText = scope.semantics(SemanticRole.TextField)
+    private val newText = scope.semantics(SemanticRole.TextField)
+    val bars = ViewportScrollbars(scope, viewport, area, Some(newText)) {
+        ViewportScrollbarOptions(
+            theme.value, ScrollAxes.Vertical, visibility = view.options.scrollbars,
+            lineStep = view.options.text.fontSize * 1.45
+        )
+    }
+    private val engine = DiffLayout(this)
+    var accepted: DiffFrame? = None
+    var dragging = false
+    private var ended = false
+    private var semanticDiff = view.diff
+    private var left = valueOf(view.diff.original)
+    private var right = valueOf(view.diff.modified)
+
+    init {
+        if (view.closed || view.mounted?.ended == Some(false))
+            throw IllegalStateException(Some("diff state closed or already mounted"))
+        view.mounted = Some(this)
+        area.scope.defaultAction = { c, e -> input(c, e) }
+        sync()
+    }
+
+    private fun valueOf(s: CodeSnapshot): String = s.read(Utf8Range(0L, s.byteLength))
+
+    private fun publish(node: SemanticsHandle, side: CodeDiffSide, title: String, text: String) {
+        val selected = if (view.selectionSide == side) view.selection else CodeSelection.caret(0L)
+        val status = if (view.currentChange < 0L)
+            "identical"
+        else {
+            val change = view.diff.blocks[view.currentChange]
+            val range = if (side == CodeDiffSide.Original) change.original else change.modified
+            val verb = if (side == CodeDiffSide.Original) "removed" else "added"
+            f"change ${view.currentChange + 1L}, ${range.size} ${verb} at line ${range.start + 1L}"
+        }
+        node
+            .update(
+                SemanticProperties(
+                    name = Some(title + ", " + status), value = Some(text),
+                    readOnly = true, multiline = true, selection = Some(
+                        Utf8Selection(selected.anchor.byteOffset, selected.cursor.byteOffset)
+                    )
+                ),
+                SemanticActions(
+                    setSelection = Some(
+                        { range ->
+                            if (!validRange(view.source(side).root, range.range))
+                                SemanticActionResult.InvalidArgument
+                            else {
+                                view.select(side, CodeSelection.offsets(range.anchor, range.cursor))
+                                SemanticActionResult.Completed
+                            }
+                        }
+                    )
+                )
+            )
+    }
+
+    private fun sync() {
+        if (semanticDiff !== view.diff) {
+            semanticDiff = view.diff
+            left = valueOf(view.diff.original)
+            right = valueOf(view.diff.modified)
+            dragging = false
+        }
+        if (view.selectionSide == CodeDiffSide.Original) {
+            newText.bindFocus(None)
+            oldText.bindFocus(Some(focus))
+        } else {
+            oldText.bindFocus(None)
+            newText.bindFocus(Some(focus))
+        }
+        publish(oldText, CodeDiffSide.Original, view.originalTitle, left)
+        publish(newText, CodeDiffSide.Modified, view.modifiedTitle, right)
+    }
+
+    fun current(): DiffFrame? {
+        if (ended || accepted?.version != Some(view.geometry)) return None
+        return accepted
+    }
+    fun changed() {
+        if (ended || !scope.isMounted) return
+        sync()
+        scope.requestLayout()
+    }
+
+    public override fun update(): UiInvalidation {
+        bars.update()
+        return UiInvalidation.Layout
+    }
+    public override fun measure(context: MeasureContext, constraints: Constraints): LayoutResult<
+        DiffFrame
+    > {
+        val frame = engine.measure(constraints)
+        return LayoutResult(LayoutMetrics(frame.size), frame, { frame.release() })
+    }
+    public override fun scene(context: SceneContext, frame: DiffFrame) {
+        val bounds = Rect(0.0, 0.0, frame.size.width, frame.size.height)
+        context.place(area, bounds)
+        context.semantics(oldText, Rect(0.0, 0.0, frame.width, frame.size.height))
+        context
+            .semantics(
+                newText,
+                Rect(frame.size.width - frame.width, 0.0, frame.width, frame.size.height)
+            )
+        viewport.present(context, frame.scroll)
+        paintDiff(context, frame, view, area.isFocusActive)
+        bars.scene(context, frame.scroll)
+        val snapshot = frame.retain()
+        val target = view.target
+        context
+            .onFrameComplete { result ->
+                if (!ended &&
+                    scope.isMounted &&
+                    result.submission ==
+                    FrameSubmission.Accepted &&
+                    view.geometry ==
+                    snapshot.version
+                ) {
+                    accepted?.release()
+                    accepted = Some(snapshot)
+                    when (target) {
+                        case Some(val pending) ->
+                            if (view.target?.line != None && view.target!! === pending)
+                                view.target = None
+                        case None -> {}
+                    }
+                } else
+                    snapshot.release()
+            }
+    }
+
+    fun stateClosed() {
+        detach()
+        area.scope.enabled = false
+    }
+
+    private fun detach() {
+        if (ended) return
+        ended = true
+        accepted?.release()
+        accepted = None
+        engine.close()
+        view.mounted = None
+    }
+
+    public override fun onUnmount() {
+        detach()
+    }
+}

@@ -87,7 +87,8 @@ Monaco 为这些能力提供了不同的数据入口。语言配置描述符号�
 | 按需补输入体验 | 选中文字拖放移动／复制、带格式复制、特殊粘贴、粘贴后重缩进、自动侦测缩进、查找保留大小写、缩放与相对行号 | 有具体宿主需要时补。特殊粘贴交付一笔编辑，默认纯文本路径仍可独立工作 |
 | 做成可选的编辑器界面 | 文档内命令面板／帮助、链接、颜色选择器、只读提示、空文档占位、悬浮动作、Unicode 易混淆字符与异常行终止符提示 | 可复用动作、装饰、命中及浮层。打开链接、执行外部操作由宿主决定 |
 | 保留语言数据接入点 | 补全列表／行内补全、片段与占位符、参数提示、格式化、快速修复、重命名、联动编辑、文档大纲、定义／引用和 Peek | 由功能扩展按需提供文本编辑、范围或候选项。普通输入、折叠、着色、Lens 均可用内存数据独立验收。接 LSP、Tree-sitter 或自有分析器由宿主选择 |
-| 单独评估显示功能 | Minimap、overview ruler、Sticky Scroll、章节标题、并排／行内 Diff 和差异导航 | 各自引入额外布局、索引或第二份文档。先交付单编辑视图。后续以独立选项或组件复用模型和绘制 |
+| 差异比较与合并 | [并排和统一视图](DIFF-MERGE.md)支持行内高亮、差异导航和折叠未改行。三路合并支持手工编辑结果 | 使用两个只读快照比较，第三个共同祖先参与合并。差异面包屑另行评估 |
+| 单独评估显示功能 | Minimap、overview ruler、Sticky Scroll、章节标题 | 各自引入额外布局或索引 |
 | 沿用原生平台能力 | 浏览器 DOM／CSS、浏览器键盘和 iPad 网页输入适配、Web Worker、浏览器 GPU 调试、图标字体及 token 检查工具 | Scoop UI、Graphics 与 Window 已提供原生控件树、字体排版、绘制和输入接口。保留用户可见的编辑行为，平台集成按原生 API 实现 |
 
 这些取舍来自 standalone 的功能登记和公开编辑器选项。它们也给第二批划出了边界，例如行间 Lens 的展示可以直接验收，计算“几处引用”可以留给语言扩展。[Monaco 功能登记][features] · [编辑器选项][options] · [模型与编辑器概念][concepts]
@@ -103,7 +104,7 @@ Monaco 为这些能力提供了不同的数据入口。语言配置描述符号�
 | 可选手势和编辑动作（10） | `anchorSelect`、`caretOperations`、`cursorUndo`、`dnd`、`fontZoom`、`inPlaceReplace`、`insertFinalNewLine`、`middleScroll`、`smartSelect`、`wordPartOperations` | 包括左右平移选中文本、光标历史、拖放、中键滚动、子词移动、按结构扩大选择、把当前位置换成上／下一个值。需要结构或候选值的动作消费宿主数据 |
 | 可选编辑器界面（10） | `colorPicker`、`floatingMenu`、`inlineProgress`、`links`、`placeholderText`、`quickCommand`、`quickHelp`、`readOnlyMessage`、`unicodeHighlighter`、`unusualLineTerminators` | 在现有命令、装饰和控件之上增加界面。只读约束和可访问焦点本身已计入第一批 |
 | 按需接入的扩展（13） | `codeAction`、`documentSymbols`、`dropOrPasteInto`、`format`、`gotoSymbol`、`inlineCompletions`、`linkedEditing`、`parameterHints`、`quickOutline`、`referenceSearch`、`rename`、`snippet`、`suggest` | 宿主可实现代码操作、片段、补全、格式化、文档符号和特殊粘贴。编辑结果走普通事务，列表和提示可沿用视图控件 |
-| 独立显示功能（4） | `diffEditor`、`diffEditorBreadcrumbs`、`sectionHeaders`、`stickyScroll` | 单独评估双文档比较、区段标记和置顶上下文。Minimap 和 overview ruler 同属后续显示选项 |
+| 独立显示功能（4） | `diffEditor`、`diffEditorBreadcrumbs`、`sectionHeaders`、`stickyScroll` | 已支持双文档比较。单独评估差异面包屑、区段标记和置顶上下文。Minimap 和 overview ruler 同属后续显示选项 |
 | 浏览器实现与开发工具（4） | `codicon`、`gpu`、`inspectTokens`、`iPadShowKeyboard` | Scoop 用原生图标、绘制以及窗口输入协议。Token 检查器按调试需求决定 |
 
 ## 验收样例

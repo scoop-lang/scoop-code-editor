@@ -151,7 +151,67 @@ static int driveNavigation(void *rawView, int phase) {
     return 1;
 }
 
+static id reviewButton(id node, NSString *name) {
+    if ([node respondsToSelector:@selector(accessibilityRole)] &&
+        [[node accessibilityRole] isEqual:NSAccessibilityButtonRole] &&
+        ([[node accessibilityLabel] isEqual:name] || [[node accessibilityTitle] isEqual:name]))
+        return node;
+    if ([node respondsToSelector:@selector(accessibilityChildren)]) {
+        for (id child in [node accessibilityChildren]) {
+            id found = reviewButton(child, name);
+            if (found) return found;
+        }
+    }
+    return nil;
+}
+
+static int driveReview(void *rawView, int step) {
+    NSView<NSTextInputClient> *view = (__bridge NSView<NSTextInputClient> *)rawView;
+    if (step == 0) {
+        id before = editorField(view, @"old\r\ncommon\nend");
+        id after = editorField(view, @"new\ncommon\nlast");
+        if (!before || !after) return 0;
+        NSRect bounds = [before accessibilityFrame];
+        NSPoint head = NSMakePoint(NSMinX(bounds) + 60, NSMaxY(bounds) - 6);
+        NSPoint p = [view convertPoint:[view.window convertPointFromScreen:head] fromView:nil];
+        sendEditorMouse(rawView, 0, p.x, p.y, 3, 0);
+        sendEditorMouse(rawView, 2, p.x, p.y, 3, 0);
+        return 1;
+    }
+    if (step == 1 || step == 2) {
+        NSString *key = [NSString stringWithFormat:@"%C", (unichar)(step == 1 ? NSF6FunctionKey : NSF7FunctionKey)];
+        for (NSNumber *type in @[@(NSEventTypeKeyDown), @(NSEventTypeKeyUp)]) {
+            NSEvent *event = [NSEvent keyEventWithType:type.unsignedIntegerValue location:NSZeroPoint
+                                         modifierFlags:NSEventModifierFlagFunction
+                                             timestamp:NSProcessInfo.processInfo.systemUptime
+                                          windowNumber:view.window.windowNumber context:nil characters:key
+                           charactersIgnoringModifiers:key isARepeat:NO keyCode:step == 1 ? 97 : 98];
+            [view.window sendEvent:event];
+        }
+        return 1;
+    }
+    if (step == 3) {
+        [view setMarkedText:@"zhong" selectedRange:NSMakeRange(5, 0)
+           replacementRange:NSMakeRange(NSNotFound, 0)];
+        return 1;
+    }
+    if (step == 4) {
+        [view insertText:@"中" replacementRange:NSMakeRange(NSNotFound, 0)];
+        return 1;
+    }
+    NSArray *names = @[@"Ours + theirs", @"Apply preview", @"Finish", @"Base", @"Compare"];
+    id button = reviewButton(view, names[step - 5]);
+    if (!button || ![button isAccessibilityEnabled]) return 0;
+    NSRect screen = [button accessibilityFrame];
+    NSPoint center = NSMakePoint(NSMidX(screen), NSMidY(screen));
+    NSPoint p = [view convertPoint:[view.window convertPointFromScreen:center] fromView:nil];
+    sendEditorMouse(rawView, 0, p.x, p.y, 1, 0);
+    sendEditorMouse(rawView, 2, p.x, p.y, 1, 0);
+    return 1;
+}
+
 // Export typed function pointers as data so that dlsym has one declaration in Scoop.
+int (*const scoop_editor_appkit_review)(void *, int) = driveReview;
 int (*const scoop_editor_appkit_navigation)(void *, int) = driveNavigation;
 int (*const scoop_editor_appkit_measure)(void *, int) = measureEditor;
 int (*const scoop_editor_appkit_probe)(void *, int) = probeEditor;

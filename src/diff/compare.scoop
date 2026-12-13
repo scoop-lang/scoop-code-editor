@@ -1,0 +1,160 @@
+package scoop.ui.editor
+
+import scoop.collections.HashMap
+import scoop.window.*
+
+/** Zero-based half-open source lines. Bytes include the exact line terminators. */
+public struct CodeLineSpan(val start: Long, val end: Long, val bytes: Utf8Range) {
+    public val size: Long get() = end - start
+}
+
+public struct CodeDiffBlock(val original: CodeLineSpan, val modified: CodeLineSpan)
+
+public struct CodeInlineChange(val original: Utf8Range, val modified: Utf8Range)
+
+public class CodeDiff internal constructor(
+    public val original: CodeSnapshot,
+    public val modified: CodeSnapshot,
+    public val blocks: Array<CodeDiffBlock>
+) {
+    public val originalLines: Long = diffLineCount(original)
+    public val modifiedLines: Long = diffLineCount(modified)
+    internal val alignment = Array<Array<LinePair>>(blocks.size) { i ->
+        alignBlock(this, blocks[i])
+    }
+    public val removed: Long = countLines(blocks, false)
+    public val added: Long = countLines(blocks, true)
+
+    /** Return absolute UTF-8 ranges. Only run the character diff for displayed pairs. */
+    public fun inlineChanges(oldLine: Long, newLine: Long): Array<CodeInlineChange> {
+        val a = original.lineRange(oldLine)
+        val b = modified.lineRange(newLine)
+        val old = original.read(a)
+        val fresh = modified.read(b)
+        if (old == fresh) return []
+        val x = graphemeOffsets(old)
+        val y = graphemeOffsets(fresh)
+        // Trim whole clusters before interning. A one-character edit in a very long
+        // line should not allocate a substring per unchanged character.
+        val left = old.toByteArray()
+        val right = fresh.toByteArray()
+        fun same(i: Long, j: Long): Boolean {
+            val n = x[i + 1L] - x[i]
+            if (n != y[j + 1L] - y[j]) return false
+            for (k in 0L..<n)
+                if (left[x[i] + k] != right[y[j] + k]) return false
+            return true
+        }
+        var first = 0L
+        var lastA = x.size - 1L
+        var lastB = y.size - 1L
+        while (first < lastA && first < lastB && same(first, first))
+            first += 1L
+        while (first < lastA && first < lastB && same(lastA - 1L, lastB - 1L)) {
+            lastA -= 1L
+            lastB -= 1L
+        }
+        fun span(i: Long, j: Long, k: Long, l: Long): CodeInlineChange = CodeInlineChange(
+            Utf8Range(a.start + x[i], a.start + x[j]),
+            Utf8Range(b.start + y[k], b.start + y[l])
+        )
+        // Keep large replacements as one highlight. Source edit ranges never depend on this.
+        if (first == lastA || first == lastB || lastA + lastB - 2L * first > 4096L)
+            return [span(first, lastA, first, lastB)]
+        val cut = first
+        val keys = DiffKeys()
+        fun units(text: String, offsets: Array<Long>, last: Long): Array<Long> = Array<Long>(
+            last - cut
+        ) { i -> keys.id(text.utf8Slice(Utf8Range(offsets[cut + i], offsets[cut + i + 1L]))) }
+        val changes = DiffScan({ false }).changes(units(old, x, lastA), units(fresh, y, lastB))
+        return Array<CodeInlineChange>(changes.size) { i ->
+            val c = changes[i]
+            span(cut + c.a, cut + c.b, cut + c.x, cut + c.y)
+        }
+    }
+}
+
+internal fun diffLineCount(doc: CodeSnapshot): Long = if (doc.lineRange(doc.lineCount - 1L).start ==
+    doc.byteLength
+)
+    doc.lineCount - 1L
+else
+    doc.lineCount
+
+internal class DiffKeys {
+    private val keys = HashMap<String, Long>()
+    fun id(text: String): Long {
+        when (keys[text]) {
+            case Some(val existing) -> return existing
+
+            case None -> {
+                val value = keys.size
+                keys.put(text, value)
+                return value
+            }
+        }
+    }
+}
+
+private fun countLines(blocks: Array<CodeDiffBlock>, added: Boolean): Long {
+    var total = 0L
+    for (b in blocks)
+        total += if (added) b.modified.size else b.original.size
+    return total
+}
+
+internal class DiffLines(val source: CodeSnapshot, private val keys: DiffKeys, scan: DiffScan) {
+    private val ids = ArrayList<Long>()
+    private val offsets = ArrayList<Long>()
+    private var text = StringBuilder()
+    private var pendingCR = false
+    private fun finish() {
+        val value = text.toString()
+        ids.add(keys.id(value))
+        offsets.add(offsets[offsets.size - 1L] + value.byteLength)
+        text = StringBuilder()
+    }
+    init {
+        offsets.add(0L)
+        source
+            .forEachChunk { chunk ->
+                scan.checkpoint()
+                for (ch in chunk) {
+                    if (pendingCR && ch != '\n') finish()
+                    text.append(ch)
+                    pendingCR = ch == '\r'
+                    if (ch == '\n') finish()
+                }
+            }
+        if (offsets[offsets.size - 1L] < source.byteLength) finish()
+    }
+    val lines: Array<Long> = ids.toArray()
+    fun span(a: Long, b: Long): CodeLineSpan = CodeLineSpan(a, b, Utf8Range(offsets[a], offsets[b]))
+}
+
+internal class DiffCancelled : Exception(None)
+
+internal fun compareSnapshots(
+    original: CodeSnapshot,
+    modified: CodeSnapshot,
+    scan: DiffScan
+): CodeDiff {
+    val keys = DiffKeys()
+    val a = DiffLines(original, keys, scan)
+    val b = DiffLines(modified, keys, scan)
+    val edits = scan.changes(a.lines, b.lines)
+    return CodeDiff(
+        original,
+        modified,
+        Array<CodeDiffBlock>(edits.size) { i ->
+            val edit = edits[i]
+            CodeDiffBlock(a.span(edit.a, edit.b), b.span(edit.x, edit.y))
+        }
+    )
+}
+
+public fun compareCode(original: CodeSnapshot, modified: CodeSnapshot): CodeDiff = compareSnapshots(
+    original,
+    modified,
+    DiffScan({ false })
+)

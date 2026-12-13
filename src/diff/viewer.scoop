@@ -1,0 +1,133 @@
+package scoop.ui.editor
+
+import scoop.graphics.Paint
+import scoop.ui.*
+import scoop.ui.component.*
+import scoop.ui.style.Insets
+import scoop.ui.style.ThemeSource
+import scoop.ui.style.Theme
+import scoop.ui.style.read
+import scoop.ui.style.shadcn.shadcnTheme
+
+/** A read-only diff including source labels, navigation and display controls. */
+public fun codeDiffViewer(state: CodeDiffState): View = diffView(state, true)
+
+internal fun diffView(view: CodeDiffState, tools: Boolean): View = component(
+    { scope -> DiffViewer(view, tools, scope) },
+    view.key
+)
+
+internal fun reviewButton(
+    title: String,
+    themes: ThemeSource,
+    available: Boolean = true,
+    active: Boolean = false,
+    action: () -> Unit
+): View = button(title, action) {
+    enabled = available
+    variant = if (active) ButtonVariant.Secondary else ButtonVariant.Ghost
+    theme = Some(themes)
+    size = ButtonSize.Sm
+}
+
+internal fun reviewPanel(content: View, colors: Theme): View = frame(content) {
+    style { background(Some(Paint(colors.tokens.palette.background.background))) }
+}
+
+private class DiffViewer(val model: CodeDiffState, val tools: Boolean, scope: ComponentScope) :
+    Component(scope) {
+    private val themes = contextOrNone<ThemeSource>() ?: ThemeSource(shadcnTheme())
+    private fun toolbar(): View {
+        val s = model
+        val t = themes
+        val available = s.diff.blocks.size > 0L
+        val status = if (available)
+            f"${s.currentChange + 1L} / ${s.diff.blocks.size}    +${s.diff.added}  −${
+                s.diff.removed
+            }"
+        else
+            "Identical"
+        return wrap {
+            spacing = 4.0
+            alignment = CrossAlignment.Center
+            padding = Insets(8.0, 5.0, 8.0, 5.0)
+            add(
+                reviewButton("Auto", t, true, s.mode == CodeDiffMode.Auto) {
+                    s.mode = CodeDiffMode.Auto
+                }
+            )
+            add(
+                reviewButton("Side by side", t, true, s.mode == CodeDiffMode.SideBySide) {
+                    s.mode = CodeDiffMode.SideBySide
+                }
+            )
+            add(
+                reviewButton("Unified", t, true, s.mode == CodeDiffMode.Unified) {
+                    s.mode = CodeDiffMode.Unified
+                }
+            )
+            add(
+                reviewButton(
+                    if (s.collapseUnchanged) "Expand all" else "Hide unchanged",
+                    t,
+                    available
+                ) { s.collapseUnchanged = !s.collapseUnchanged }
+            )
+            label(status) { theme = Some(t) }
+            add(
+                reviewButton("↑ Previous", t, available) {
+                    s.nextChange(true);
+                    Unit
+                }
+            )
+            add(
+                reviewButton("↓ Next", t, available) {
+                    s.nextChange();
+                    Unit
+                }
+            )
+        }
+    }
+    public override fun render(): View {
+        val s = model
+        val t = themes
+        s.revision.value
+        val controls = if (tools) toolbar() else empty()
+        fun sourceLabel(title: String, which: CodeDiffSide): View = reviewButton(
+            title,
+            t,
+            true,
+            s.selectionSide == which
+        ) {
+            s.selectSide(which)
+            s.requestFocus()
+            Unit
+        }
+        val before = sourceLabel("−  " + s.originalTitle, CodeDiffSide.Original)
+        val after = sourceLabel("+  " + s.modifiedTitle, CodeDiffSide.Modified)
+        val labels = row {
+            padding = Insets(12.0, 5.0, 12.0, 5.0)
+            item(before) {
+                basis = FlexBasis.Fixed(0.0);
+                grow = 1.0
+            }
+            item(after) {
+                basis = FlexBasis.Fixed(0.0);
+                grow = 1.0
+            }
+        }
+        val colors = t.read(scope)
+        val body = element(colors, { props, mount -> DiffInk(s, props, mount) })
+        val panel = column {
+            alignment = CrossAlignment.Stretch
+            add(controls)
+            add(labels)
+            separator { theme = Some(t) }
+            item(body) {
+                basis = FlexBasis.Fixed(0.0);
+                grow = 1.0
+            }
+        }
+        return reviewPanel(panel, colors)
+    }
+}

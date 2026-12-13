@@ -5,6 +5,7 @@ import scoop.graphics.text.*
 import scoop.platform.env.environmentVariable
 import scoop.platform.time.*
 import scoop.test.*
+import scoop.text.repeat
 import scoop.time.Duration
 import scoop.ui.*
 import scoop.window.*
@@ -15,6 +16,45 @@ private fun flushBenchmarkOutput(stream: Ptr<Unit>?): Int
 
 @Test
 private class EditorPerformanceTests {
+    @Ignore("Run validation/appkit.sh benchmark on macOS")
+    @Test(useProcess = true)
+    fun measureNativeReviewWorkload() {
+        withEditorProbe("scoop_editor_appkit_measure") { native ->
+            val run = EditorMeasurements("review", "snapshots", native)
+            val half = "ab\n".repeat(50000L)
+            val before = CodeDocument(half + half).snapshot()
+            val sparse = CodeDocument(half + "xy\n" + half).snapshot()
+            val other = CodeDocument("cd\n".repeat(100000L)).snapshot()
+            val prefix = "a".repeat(300000L)
+            val oldLine = CodeDocument(prefix + "x").snapshot()
+            val newLine = CodeDocument(prefix + "y").snapshot()
+            val start = MonotonicTimeSource.now()
+            val diff = compareCode(before, sparse)
+            run.report("sparse", start, before.byteLength)
+            assertEquals(1L, diff.added)
+            val replace = MonotonicTimeSource.now()
+            val full = compareCode(before, other)
+            run.report("disjoint", replace, before.byteLength)
+            assertEquals(100000L, full.removed)
+            val changed = MonotonicTimeSource.now()
+            val pair = compareCode(oldLine, newLine)
+            val spans = pair.inlineChanges(0L, 0L)
+            run.report("long-line-inline", changed, oldLine.byteLength)
+            assertEquals(300000L, spans[0L].original.start)
+            val planStart = MonotonicTimeSource.now()
+            val plan = planCodeMerge(before, sparse, other)
+            run.report("plan", planStart, before.byteLength)
+            assertEquals(1L, plan.conflictCount)
+            val worker = CodeDiffWorker({ _ -> false })
+            val submit = MonotonicTimeSource.now()
+            worker.compare(before, other, { e -> throw e }, { _ -> Unit })
+            worker.cancel()
+            worker.close()
+            run.report("submit-cancel-close", submit)
+            exerciseReviewWindow({ phase -> run.mark(phase) })
+        }
+    }
+
     @Ignore("Run validation/appkit.sh benchmark on macOS")
     @Test(useProcess = true)
     fun measureNativeEditorWorkload() {
@@ -104,6 +144,11 @@ private class EditorMeasurements(
     val mode: String,
     val native: FunPtr<(Ptr<Unit>?, Int) -> Int>
 ) {
+    private var last = MonotonicTimeSource.now()
+    fun mark(phase: String) {
+        if (phase != "mount" && phase != "type") report(phase, last)
+        last = MonotonicTimeSource.now()
+    }
     fun report(operation: String, begin: MonotonicInstant, bytes: Long = 0L) {
         val elapsed = MonotonicTimeSource.now() - begin
         val us = elapsed.floorSeconds * 1000000L + elapsed.nanosecondsOfSecond.toLong() / 1000L

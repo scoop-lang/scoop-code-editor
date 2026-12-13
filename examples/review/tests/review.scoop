@@ -1,0 +1,46 @@
+package scoop.examples.review
+
+import scoop.test.*
+import scoop.ui.editor.*
+import scoop.window.Utf8Range
+
+@Test
+private class ReviewExampleTests {
+    @Test
+    fun compareThenResolveBothConflicts() {
+        SyncReview()
+            .use { s ->
+                val diff = s.comparison.diff
+                assertEquals(4L, diff.blocks.size)
+                assertEquals(3L, diff.added)
+                assertEquals(3L, diff.removed)
+                val m = s.merge
+                assertEquals(2L, m.pending)
+                val e = m.resultEditor
+                assertEquals(
+                    CodeEditResult.Applied,
+                    e.executeEdits(0L, [CodeEdit(e.document.lineRange(3L), "    val ms = 20")])
+                )
+                m.confirm(m.current!!)
+                m.nextConflict()
+                m.resolve(m.current!!, CodeMergeChoice.OursFirst)
+                when (m.finish()) {
+                    case Complete(val output) -> {
+                        assertEquals(
+                            "fun sync() {\n    trace()\n    open()\n    val ms = 20\n    connect()\n    audit()\n    check()\n    send(ms)\n    flush()\n    close()\n}\n",
+                            output.read(Utf8Range(0L, output.byteLength))
+                        )
+                        s.complete(output)
+                    }
+
+                    else -> fail(Some("unfinished review"))
+                }
+                assertTrue(s.saved.value.byteLength > 0L)
+                e.undo()
+                assertEquals(1L, m.pending)
+                assertEquals("    val ms = 20", e.document.read(e.document.lineRange(3L)))
+                e.redo()
+                assertEquals(0L, m.pending)
+            }
+    }
+}

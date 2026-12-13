@@ -4,7 +4,7 @@
 
 ## 运行原生演示
 
-库的 groupId 为 `scoop`，示例为 `scoop.examples`，Playground 已登记在根 `Cone.toml`。安装带 GUI 组件的 Scoop 工具链后，在仓库根目录运行下面的命令。Windows 使用 `sco run --example playground --release`。
+库的 groupId 为 `scoop`，示例为 `scoop.examples`，Playground 和 Review 已登记在根 `Cone.toml`。安装带 GUI 组件的 Scoop 工具链后，在仓库根目录运行下面的命令。Windows 使用 `sco run --example playground --release`。
 
 ```sh
 scoop build --examples --release
@@ -22,16 +22,47 @@ scoop run --example playground --release
 
 完整示例见 [examples/playground](examples/playground)。
 
+## 比较和三路合并
+
+运行 [Review 示例](examples/review/src/main.scoop) 对比两份 `sync.scoop`，再用共同祖先合并它们。输入和结果都留在内存中。
+
+```sh
+scoop run --example review --release
+```
+
+![Review 在并排模式下显示四个变更块](docs/images/review-split.png)
+
+1. 在 **Side by side** 和 **Unified** 间切换，观察四处变化。并排视图共用纵向滚动，统一视图先显示删除行，再显示新增行。点击标题或按 F6 切换复制来源，F7 和 Shift+F7 跳到下一处或上一处。行号、空位和提示不进入剪贴板。
+2. 点 **Three-way merge**。结果已保留两边各自新增的 `trace()` 和 `flush()`。点 **Base** 查看祖先，点 **Compare** 回到两份输入。
+3. 在下方把超时值从 `10` 改为 `20`，点 **Confirm edits**。点 **Next**，选择 **Ours + theirs** 并确认预览。结果中 `audit()` 应紧接在 `check()` 之前。点 **Undo** 后恢复一处冲突，点 **Redo** 后可用 **Finish** 取得结果快照。
+
+[查看统一视图](docs/images/review-unified.png) · [查看三路合并](docs/images/review-merge.png)
+
+```scoop
+val comparison = scope.resource {
+    CodeDiffState(compareCode(ours, theirs), Some(scoopCodeLanguage()))
+}
+val merge = scope.resource {
+    CodeMergeState(planCodeMerge(base, ours, theirs), Some(scoopCodeLanguage()))
+}
+val compareView = codeDiffViewer(comparison)
+val mergeView = codeMergeEditor(merge, Some({ snapshot -> save(snapshot) }))
+```
+
+这里的 `base`、`ours`、`theirs` 是 `CodeSnapshot`，`save` 由宿主提供。大文件可通过 `ApplicationProxy.codeDiffWorker()` 在后台调用 `compare` 或 `merge`。同一 worker 只交付最后一项请求，关闭时取消计算。用 `comparison.replace(diff)` 更新两方视图，重新开始合并时单独创建会话，避免覆盖手改结果。[算法、边界和操作规则](docs/DIFF-MERGE.md)
+
 ## 嵌入编辑器
 
-相邻目录的宿主 Cone 可这样声明依赖。
+宿主 Cone 可直接引用主库的发布标签。
 
 ```toml
 [dependencies]
 "scoop:scoop.ui" = "0.1.0"
 "scoop:scoop.ui.component" = "0.1.0"
-"scoop:scoop.ui.editor" = { version = "0.1.0", path = "../scoop-code-editor" }
+"scoop:scoop.ui.editor" = { github = "scoop-lang/scoop-code-editor", tag = "scoop/scoop.ui.editor/v0.1.0", version = "0.1.0" }
 ```
+
+本地联调可将主库依赖改成 `{ version = "0.1.0", path = "../scoop-code-editor" }`。
 
 两个视图可以从同一份文档开始，共享语法 token，各自选择配色并拥有焦点、选区、折叠、滚动和扩展。配对括号可跳转或扩选，选区同文与当前视觉行独立高亮。宿主可按来源发布诊断，用户可悬停查看并用 F8／Shift+F8 导航。下面的左侧视图支持用主修饰键加 F 打开查找面板。滚动条、查找和转到行列面板沿用宿主的 `ThemeSource`。独立挂载时使用内置浅色主题。使用 Scoop UI 控件的应用在 `context(themeSource) { Application().run(host) }` 中挂载。
 
@@ -103,13 +134,15 @@ scoop run extensions/scoop.ui.editor.lsp --example language --release
 
 ## 本地验证
 
-宿主需要安装 Scoop 工具链和当前平台的 GUI 组件。2026-12-14 在 macOS arm64 使用 Scoop `0.1.0-alpha.3`（`8efe3a6de`）完成 Release 验收。90 项 AppKit 回归、12 项性能测量、2 项 Playground 测试、28 项 TextMate 测试和 27 项 LSP 测试全部通过，包含两个扩展示例的测试。[原生无障碍接口](https://github.com/scoop-lang/scoop/pull/219) · [视口滚动条](https://github.com/scoop-lang/scoop/pull/222) · [跨 Cone 泛型修复](https://github.com/scoop-lang/scoop/pull/225)
+宿主需要安装 Scoop 工具链和当前平台的 GUI 组件。2026-12-14 在 macOS arm64 使用 Scoop `0.1.0-alpha.3`（`8efe3a6de`）完成 Release 验收。109 项 AppKit 回归、15 次性能测量、2 项 Playground 测试、1 项 Review 测试、28 项 TextMate 测试和 27 项 LSP 测试全部通过，包含两个扩展示例的测试。[原生无障碍接口](https://github.com/scoop-lang/scoop/pull/219) · [视口滚动条](https://github.com/scoop-lang/scoop/pull/222) · [跨 Cone 泛型修复](https://github.com/scoop-lang/scoop/pull/225)
 
-`validation/appkit.sh` 在当前 macOS 桌面会话中以前台应用运行测试，覆盖真实原生输入、拖选、窗口焦点和辅助技术。可按用例或测试容器名称筛选。性能测量比较十万短行和同字节数的单条长行，分别在普通及开启扩展时各启动三个新进程。[本机测量结果](docs/PERFORMANCE.md)
+`validation/appkit.sh` 在当前 macOS 桌面会话中以前台应用运行测试，覆盖真实原生输入、拖选、窗口焦点和辅助技术。可按用例或测试容器名称筛选。性能测量比较十万短行和同字节数的单条长行，分别在普通及开启扩展时各启动三个新进程，另有三个独立进程测量差异比较和合并。[本机测量结果](docs/PERFORMANCE.md)
 
 ```sh
 scoop check . --tests --release
+scoop build . --examples --release
 scoop test . --example playground --release
+scoop test . --example review --release
 ./validation/appkit.sh
 ./validation/appkit.sh test NativePointerTests ViewportCommandTests
 ./validation/appkit.sh benchmark

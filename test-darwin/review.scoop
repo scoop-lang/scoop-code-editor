@@ -1,0 +1,199 @@
+package scoop.ui.editor
+
+import scoop.platform.time.MonotonicTimeSource
+import scoop.test.*
+import scoop.time.Duration
+import scoop.ui.*
+import scoop.window.*
+import scoop.window.native.*
+
+@Test
+private class NativeReviewTests {
+    @Ignore("Run validation/appkit.sh on macOS")
+    @Test(useProcess = true)
+    fun selectSourcesNavigateAndCommitAConflictInAppKit() {
+        withEditorProbe("scoop_editor_appkit_review") { driver ->
+            val p = NativeReview(driver)
+            try {
+                UiHost(
+                    onRootError = { _, error -> throw error },
+                    handler = { host, app, e -> p.event(host, app, e) }
+                )
+                    .use { host -> Application().run(host) }
+                assertTrue(p.finished)
+            } finally {
+                p.diff.close()
+                p.merge.close()
+            }
+        }
+    }
+}
+
+private class NativeReview(val driver: FunPtr<(Ptr<Unit>?, Int) -> Int>) {
+    val diff = CodeDiffState(
+        compareCode(
+            CodeDocument("old\r\ncommon\nend").snapshot(), CodeDocument("new\ncommon\nlast")
+                .snapshot()
+        )
+    )
+    val merge = CodeMergeState(
+        planCodeMerge(
+            CodeDocument().snapshot(), CodeDocument("left\n").snapshot(), CodeDocument("right\n")
+                .snapshot()
+        )
+    )
+    val resolving = state(false)
+    var saved = ""
+    private var stage = 0
+    private var window: Window? = None
+    private val deadline = MonotonicTimeSource.now() + Duration.seconds(15L)
+    var finished = false
+    private fun send(step: Int): Boolean {
+        @Unsafe {
+            val lease = window!!.acquireNativeWindow()
+            try {
+                return when (lease.handle) {
+                    case AppKit(_, val view) -> driver(Some(view), step) == 1
+                }
+            } finally {
+                lease.close()
+            }
+        }
+    }
+
+    fun event(host: UiHost, app: ActiveApplication, event: ApplicationEvent) {
+        when (event) {
+            case Resumed -> {
+                val w = app
+                    .createWindow(
+                        windowAttributes {
+                            title = "Native review"
+                            size = LogicalSize(1050.0, 710.0)
+                        }
+                    )
+                window = Some(w)
+                val p = this
+                host.attach(w, { scope -> NativeReviewRoot(p, scope) })
+                w.requestFocus()
+                tick(app)
+            }
+
+            case NewEvents(StartCause.Deadline) -> {
+                if (MonotonicTimeSource.now() >= deadline)
+                    fail(Some("Native review stage " + stage.toString()))
+                if (window?.isFocused == Some(true) && !finished)
+                    app.proxy().post { active -> advance(active) }
+                tick(app)
+            }
+
+            else -> {}
+        }
+    }
+    private fun tick(app: ActiveApplication) {
+        app
+            .setControlFlow(
+                ControlFlow.WaitUntil(MonotonicTimeSource.now() + Duration.milliseconds(25L))
+            )
+    }
+    private fun advance(app: ActiveApplication) {
+        val e = merge.resultEditor
+        when (stage) {
+            case 0 -> {
+                val ink = diff.mounted ?: return
+                val frame = ink.current() ?: return
+                if (!frame.split || !send(0)) return
+            }
+
+            case 1 -> {
+                if (diff.selectionSide != CodeDiffSide.Original) return
+                assertEquals("old\r\n", diff.selectedText())
+                assertTrue(send(1))
+            }
+
+            case 2 -> {
+                if (diff.selectionSide != CodeDiffSide.Modified) return
+                assertTrue(send(2))
+            }
+
+            case 3 -> {
+                if (diff.currentChange != 1L) return
+                resolving.value = true
+            }
+
+            case 4 -> {
+                val ink = e.mounted ?: return
+                val frame = ink.currentFrame() ?: return
+                if (frame.document.version != 0L || !send(8)) return
+            }
+
+            case 5 -> {
+                if (merge.inputs.mounted?.scope?.isMounted == Some(true) || !send(9)) return
+            }
+
+            case 6 -> {
+                val ink = merge.inputs.mounted ?: return
+                if (ink.current()?.version == None || !e.requestFocus()) return
+            }
+
+            case 7 -> {
+                val ink = e.mounted ?: return
+                if (!ink.area.isFocusActive) return
+                assertTrue(send(3))
+            }
+
+            case 8 -> {
+                val ink = e.mounted ?: return
+                if (!ink.input.composing) return
+                assertEquals(CodeEditResult.Busy, merge.confirm(merge.current!!))
+                when (merge.finish()) {
+                    case Busy -> {};
+                    else -> fail(Some("composition"))
+                }
+                assertTrue(send(4))
+            }
+
+            case 9 -> {
+                if (e.document.version == 0L) return
+                assertEquals("中", e.document.read(merge.current!!.range))
+                assertEquals(CodeEditResult.Applied, e.undo())
+            }
+
+            case 10 -> {
+                val ink = e.mounted ?: return
+                if (ink.currentFrame()?.document?.version != Some(2L) || !send(5)) return
+            }
+
+            case 11 -> {
+                if (merge.inputs.mounted?.scope?.isMounted == Some(true) || !send(6)) return
+            }
+
+            case 12 -> {
+                if (merge.pending != 0L || !send(7)) return
+            }
+
+            case 13 -> {
+                if (saved.byteLength == 0L) return
+                assertEquals("left\nright\n", saved)
+                assertEquals(CodeEditResult.Applied, e.undo())
+                assertEquals(1L, merge.pending)
+                assertEquals(CodeEditResult.Applied, e.redo())
+                assertEquals(0L, merge.pending)
+                finished = true
+                app.requestExit()
+            }
+
+            else -> fail(Some("unexpected review stage"))
+        }
+        stage += 1
+    }
+}
+
+private class NativeReviewRoot(val p: NativeReview, scope: ComponentScope) : Component(scope) {
+    public override fun render(): View = if (p.resolving.value)
+        codeMergeEditor(
+            p.merge,
+            Some({ output -> p.saved = output.read(Utf8Range(0L, output.byteLength)) })
+        )
+    else
+        codeDiffViewer(p.diff)
+}

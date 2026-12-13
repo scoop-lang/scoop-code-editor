@@ -1,0 +1,133 @@
+package scoop.ui.editor
+
+import scoop.collections.HashSet
+
+internal struct DiffCut(val a: Long, val b: Long, val x: Long, val y: Long)
+
+private struct SplitPoint(val x: Long, val y: Long)
+
+// Two furthest-reaching frontiers. Reverse coordinates count from the ends.
+private class Frontier(size: Long) {
+    private val mid = size + 1L
+    private val reach = MutableArray<Long>(2L * size + 3L) { _ -> -1L }
+    init {
+        reach[mid + 1L] = 0L
+    }
+
+    fun advance(k: Long, distance: Long): Long {
+        val i = mid + k
+        return if (k == -distance || (k != distance && reach[i - 1L] < reach[i + 1L]))
+            reach[i + 1L]
+        else
+            reach[i - 1L] + 1L
+    }
+
+    fun put(k: Long, x: Long) {
+        reach[mid + k] = x
+    }
+    fun meets(k: Long, distance: Long, x: Long): Boolean = k >=
+        -distance &&
+        k <=
+        distance &&
+        reach[mid + k] >=
+        x
+}
+
+internal class DiffScan(private val cancelled: () -> Boolean) {
+    fun checkpoint() {
+        if (cancelled()) throw DiffCancelled()
+    }
+
+    private fun midpoint(a: Array<Long>, b: Array<Long>, r: DiffCut): SplitPoint? {
+        val n = r.b - r.a
+        val m = r.y - r.x
+        val delta = n - m
+        val odd = delta % 2L != 0L
+        val limit = (n + m + 1L) / 2L
+        val forward = Frontier(limit)
+        val reverse = Frontier(limit)
+        for (d in 0L..limit) {
+            checkpoint()
+            // Skip diagonals that have already left the rectangle.
+            var k = if (d > m) d - 2L * m else -d
+            val last = if (d > n) 2L * n - d else d
+            while (k <= last) {
+                var x = forward.advance(k, d)
+                var y = x - k
+                while (x < n && y < m && a[r.a + x] == b[r.x + y]) {
+                    x += 1L
+                    y += 1L
+                }
+                forward.put(k, x)
+                if (odd && reverse.meets(delta - k, d - 1L, n - x))
+                    return Some(SplitPoint(r.a + x, r.x + y))
+                k += 2L
+            }
+            k = if (d > m) d - 2L * m else -d
+            while (k <= last) {
+                var x = reverse.advance(k, d)
+                var y = x - k
+                while (x < n && y < m && a[r.b - x - 1L] == b[r.y - y - 1L]) {
+                    x += 1L
+                    y += 1L
+                }
+                reverse.put(k, x)
+                if (!odd && forward.meets(delta - k, d, n - x))
+                    return Some(SplitPoint(r.b - x, r.y - y))
+                k += 2L
+            }
+        }
+        return None
+    }
+
+    private fun disjoint(a: Array<Long>, b: Array<Long>, r: DiffCut): Boolean {
+        val keys = HashSet<Long>()
+        for (i in r.a..<r.b)
+            keys.add(a[i])
+        for (i in r.x..<r.y)
+            if (keys.contains(b[i])) return false
+        return true
+    }
+
+    fun changes(a: Array<Long>, b: Array<Long>): Array<DiffCut> {
+        val out = ArrayList<DiffCut>()
+        val pending = ArrayList<DiffCut>()
+        pending.add(DiffCut(0L, a.size, 0L, b.size))
+        while (pending.size > 0L) {
+            checkpoint()
+            val p = pending.removeAt(pending.size - 1L)
+            var i = p.a
+            var j = p.x
+            var u = p.b
+            var v = p.y
+            while (i < u && j < v && a[i] == b[j]) {
+                i += 1L;
+                j += 1L
+            }
+            while (i < u && j < v && a[u - 1L] == b[v - 1L]) {
+                u -= 1L;
+                v -= 1L
+            }
+            if (i == u && j == v) continue
+            val r = DiffCut(i, u, j, v)
+            if (i < u && j < v && (u - i + v - j < 128L || !disjoint(a, b, r))) {
+                val point = midpoint(a, b, r)
+                when (point) {
+                    case Some(val s) ->
+                        if ((s.x != i || s.y != j) && (s.x != u || s.y != v)) {
+                            pending.add(DiffCut(s.x, u, s.y, v))
+                            pending.add(DiffCut(i, s.x, j, s.y))
+                            continue
+                        }
+                    case None -> {}
+                }
+            }
+            val last = out.size - 1L
+            if (last >= 0L && out[last].b == i && out[last].y == j)
+                out[last] = DiffCut(out[last].a, u, out[last].x, v)
+            else
+                out.add(r)
+        }
+        return out.toArray()
+    }
+}

@@ -1,0 +1,174 @@
+package scoop.ui.editor
+
+import scoop.graphics.*
+import scoop.graphics.text.*
+import scoop.ui.*
+import scoop.window.Utf8Range
+
+private fun highlightDiff(
+    canvas: Canvas,
+    line: ShapedLine,
+    source: Utf8Range,
+    highlight: Utf8Range,
+    x: Double,
+    y: Double,
+    color: Color
+) {
+    val start = if (source.start > highlight.start) source.start else highlight.start
+    val end = if (source.end < highlight.end) source.end else highlight.end
+    if (start < end) {
+        val a = line.projection.displayOffset(start - source.start)
+        val b = line.projection.displayOffset(end - source.start)
+        for (box in line.layout.selection(TextRange(a, b))) {
+            val r = box.rect
+            canvas.drawRect(Rect(x + r.x, y + r.y, r.width, r.height), Paint(color = color))
+        }
+    }
+    if (highlight.start <= source.end && highlight.end > source.end) {
+        val edge = line.layout.caret(line.display(source.end - source.start)) ?: return
+        canvas.drawRect(Rect(x + edge.x, y + edge.y, 6.0, edge.height), Paint(color = color))
+    }
+}
+
+private fun drawCell(
+    canvas: Canvas,
+    frame: DiffFrame,
+    view: CodeDiffState,
+    row: DiffRow,
+    cell: DiffCell?,
+    left: Double,
+    focused: Boolean
+) {
+    val top = row.top - frame.y
+    val width = frame.width
+    val bounds = Rect(left, top, width, row.height)
+    val opt = view.options
+    val value = when (cell) {
+        case Some(val real) -> real
+
+        case None -> {
+            canvas.drawRect(bounds, Paint(color = opt.gutter.withAlpha(0.08)))
+            val pen = Paint(color = opt.gutter.withAlpha(0.16))
+            var x = left - row.height
+            while (x < left + width) {
+                canvas.drawLine(Point(x, top + row.height), Point(x + row.height, top), pen)
+                x += 10.0
+            }
+            return
+        }
+    }
+    val color = if (value.side == CodeDiffSide.Original)
+        Color(0.93, 0.23, 0.29)
+    else
+        Color(0.09, 0.75, 0.42)
+    if (value.changed) {
+        canvas.drawRect(bounds, Paint(color = color.withAlpha(0.14)))
+        canvas
+            .drawRect(
+                Rect(left, top, 3.0, row.height),
+                Paint(color = if (row.run.block == view.currentChange) opt.caret else color)
+            )
+    }
+    val label = value.label.layout
+    canvas.drawText(label, Point(left + frame.gutter - label.size.width - 6.0, top))
+    if (frame.gutter >= width) return
+    val x = left + frame.gutter - value.scrollX
+    canvas.clipRect(Rect(left + frame.gutter, top, width - frame.gutter, row.height))
+    for (r in value.highlights)
+        highlightDiff(canvas, value.ink, value.range, r, x, top, color.withAlpha(0.34))
+    if (view.selectionSide == value.side || !frame.split && !value.changed) {
+        val line = row.run.line(view.selectionSide, row.number)
+        val range = if (view.selectionSide == value.side)
+            value.range
+        else
+            sourceRange(view.diff, view.selectionSide, line)
+        val selection = view.selection.range
+        highlightDiff(canvas, value.ink, range, selection, x, top, opt.selection)
+        if (focused &&
+            selection.start ==
+            selection.end &&
+            selection.start >=
+            range.start &&
+            selection.start <=
+            range.end
+        ) {
+            val pos = value.ink.display(selection.start - range.start)
+            when (value.ink.layout.caret(pos)) {
+                case Some(val rect) ->
+                    canvas
+                        .drawRect(
+                            Rect(rect.x + x, rect.y + top, 1.5, rect.height),
+                            Paint(color = opt.caret)
+                        )
+                case None -> {}
+            }
+        }
+    }
+    canvas.drawText(value.ink.layout, Point(x, top))
+}
+
+internal fun paintDiff(
+    context: SceneContext,
+    frame: DiffFrame,
+    view: CodeDiffState,
+    focused: Boolean
+) {
+    val opt = view.options
+    context
+        .draw { draw ->
+            val canvas = draw.canvas
+            val bounds = Rect(0.0, 0.0, frame.size.width, frame.size.height)
+            canvas.clipRect(bounds)
+            canvas.drawRect(bounds, Paint(color = opt.background))
+            for (row in frame.rows) {
+                val top = row.top - frame.y
+                if (top >= frame.size.height || top + row.height <= 0.0) continue
+                when (row.banner) {
+                    case Some(val note) -> {
+                        canvas
+                            .drawRect(
+                                Rect(0.0, top, frame.size.width, row.height),
+                                Paint(color = opt.theme.currentLine)
+                            )
+                        canvas.drawText(note.layout, Point(12.0, top))
+                    }
+
+                    case None -> {
+                        canvas
+                            .withState { left ->
+                                left.clipRect(Rect(0.0, top, frame.width, row.height))
+                                drawCell(
+                                    left,
+                                    frame,
+                                    view,
+                                    row,
+                                    if (frame.split) row.old else row.single(),
+                                    0.0,
+                                    focused
+                                )
+                            }
+                        if (frame.split)
+                            canvas
+                                .withState { right ->
+                                    right.clipRect(Rect(frame.width, top, frame.width, row.height))
+                                    drawCell(
+                                        right,
+                                        frame,
+                                        view,
+                                        row,
+                                        row.fresh,
+                                        frame.width,
+                                        focused
+                                    )
+                                }
+                    }
+                }
+            }
+            if (frame.split)
+                canvas
+                    .drawRect(
+                        Rect(frame.width - 0.5, 0.0, 1.0, frame.size.height),
+                        Paint(color = opt.gutter.withAlpha(0.35))
+                    )
+        }
+}

@@ -1,0 +1,143 @@
+package scoop.examples.review
+
+import scoop.graphics.Paint
+import scoop.graphics.text.textStyle
+import scoop.ui.*
+import scoop.ui.component.*
+import scoop.ui.editor.*
+import scoop.ui.style.*
+import scoop.ui.style.shadcn.shadcnTheme
+import scoop.window.*
+
+private fun source(first: String, ms: String, hook: String, last: String): CodeSnapshot =
+    CodeDocument(
+        "fun sync() {\n" +
+            first +
+            "    open()\n    val ms = " +
+            ms +
+            "\n    connect()\n" +
+            hook +
+            "    send(ms)\n" +
+            last +
+            "    close()\n}\n"
+    )
+        .snapshot()
+
+internal class SyncReview : Closeable {
+    val base = source("", "10", "", "")
+    val ours = source("    trace()\n", "15", "    audit()\n", "")
+    val theirs = source("", "30", "    check()\n", "    flush()\n")
+    private val language = Some(scoopCodeLanguage())
+    val comparison = CodeDiffState(
+        compareCode(ours, theirs),
+        language,
+        "Local · sync.scoop",
+        "Incoming · sync.scoop"
+    )
+    val merge = CodeMergeState(planCodeMerge(base, ours, theirs), language, "Local", "Incoming")
+    init {
+        val options = CodeEditorOptions(
+            text = textStyle {
+                fontSize = 16.0
+                families = ["Menlo", "Cascadia Mono", "DejaVu Sans Mono", "monospace"]
+                lineHeight = Some(1.45)
+                color = lightCodeTheme().foreground
+            },
+            softWrap = true
+        )
+        comparison.options = options
+        merge.inputs.options = options
+        merge.resultEditor.options = options
+    }
+    val saved = state("")
+    fun complete(snapshot: CodeSnapshot) {
+        saved.value = f"Snapshot · ${snapshot.byteLength} bytes"
+    }
+    public override fun close() {
+        comparison.close()
+        merge.close()
+    }
+}
+
+private class ReviewWindow(val session: SyncReview, scope: ComponentScope) : Component(scope) {
+    private var resolving by state(false)
+    private val diff = codeDiffViewer(session.comparison)
+    private val merge = codeMergeEditor(session.merge, Some({ value -> session.complete(value) }))
+
+    public override fun render(): View {
+        val palette = currentThemeSource().read(scope).tokens.palette
+        val active = resolving
+        val s = session
+        val main = if (active) merge else diff
+        val toggle: () -> Unit = { resolving = !resolving }
+        val status = label(s.saved.value)
+        val tools = wrap {
+            padding = Insets(12.0, 8.0, 12.0, 8.0)
+            spacing = 8.0
+            alignment = CrossAlignment.Center
+            label("sync.scoop")
+            button(if (active) "Back to diff" else "Three-way merge", toggle) {
+                size = ButtonSize.Sm
+            }
+            add(status)
+            if (active) {
+                button(
+                    "Undo",
+                    {
+                        s.merge.resultEditor.undo();
+                        Unit
+                    }
+                ) {
+                    size = ButtonSize.Sm;
+                    variant = ButtonVariant.Outline
+                }
+                button(
+                    "Redo",
+                    {
+                        s.merge.resultEditor.redo();
+                        Unit
+                    }
+                ) {
+                    size = ButtonSize.Sm;
+                    variant = ButtonVariant.Outline
+                }
+            }
+        }
+        return column {
+            alignment = CrossAlignment.Stretch
+            frame(tools) { style { background(Some(Paint(palette.background.background))) } }
+            separator()
+            item(main) {
+                basis = FlexBasis.Fixed(0.0);
+                grow = 1.0
+            }
+        }
+    }
+}
+
+fun main() {
+    context(ThemeSource(shadcnTheme())) {
+        SyncReview()
+            .use { session ->
+                UiHost(onRootError = { _, e -> throw e }) { host, app, event ->
+                    when (event) {
+                        case Resumed -> {
+                            val w = app
+                                .createWindow(
+                                    windowAttributes {
+                                        title = "Scoop · Code Review"
+                                        size = LogicalSize(1050.0, 790.0)
+                                    }
+                                )
+                            host.attach(w, { scope -> ReviewWindow(session, scope) })
+                            w.requestFocus()
+                        }
+
+                        case Window(_, WindowEvent.CloseRequested) -> app.requestExit()
+                        else -> {}
+                    }
+                }
+                    .use { host -> Application().run(host) }
+            }
+    }
+}

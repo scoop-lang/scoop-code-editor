@@ -6,7 +6,8 @@ internal fun CodeDocument.transact(
     edits: List<CodeEdit>,
     selectAfter: ((CodeEditMap) -> CodeSelections)?,
     kind: CodeEditKind,
-    input: Array<InputReplacement>? = None
+    input: Array<InputReplacement>? = None,
+    decision: MergeDecision? = None
 ): CodeEditResult {
     if (owner?.closed ?: false) return CodeEditResult.Invalid
     if (owner?.readOnly ?: false) return CodeEditResult.ReadOnly
@@ -39,7 +40,8 @@ internal fun CodeDocument.transact(
                     case None -> {}
                 }
         }
-        if (plan.mapping.changes.size == 0L) {
+        val resolutions = merge?.changes(plan.mapping, decision, kind)
+        if (plan.mapping.changes.size == 0L && (resolutions?.size ?: 0L) == 0L) {
             when (owner) {
                 case Some(val state) -> {
                     state.installInputPairs(input)
@@ -55,8 +57,18 @@ internal fun CodeDocument.transact(
         }
         val pairs = insertedPairs(input, plan.mapping)
         history
-            .record(HistoryItem(plan.mapping.changes, owner?.identity, before, after, kind, pairs))
-        commitPlan(plan, kind, owner, after, input, pairs)
+            .record(
+                HistoryItem(
+                    plan.mapping.changes,
+                    owner?.identity,
+                    before,
+                    after,
+                    kind,
+                    pairs,
+                    resolutions
+                )
+            )
+        commitPlan(plan, kind, owner, after, input, pairs, resolutions)
         return CodeEditResult.Applied
     } finally {
         busy = false
@@ -88,7 +100,7 @@ internal fun CodeDocument.replay(state: CodeEditorState, redo: Boolean): CodeEdi
             if (redo) CodeEditKind.Redo else CodeEditKind.Undo,
             Some(state),
             restore,
-            pairs = pairs
+            pairs = pairs, resolutions = entry.resolutions, undo = !redo
         )
         return CodeEditResult.Applied
     } finally {
@@ -102,8 +114,16 @@ private fun CodeDocument.commitPlan(
     owner: CodeEditorState?,
     explicit: CodeSelections?,
     input: Array<InputReplacement>? = None,
-    pairs: Array<InsertedPair>? = None
+    pairs: Array<InsertedPair>? = None,
+    resolutions: Array<MergeStep>? = None,
+    undo: Boolean = false
 ) {
+    if (plan.mapping.changes.size == 0L) {
+        merge?.install(resolutions, undo)
+        for (view in views)
+            view.refreshMenuStatus()
+        return
+    }
     val oldVersion = version
     val changed = ArrayList<CodeEditorState>()
     val previous = CodeSnapshot(root, oldVersion)
@@ -130,6 +150,7 @@ private fun CodeDocument.commitPlan(
             normalizedSelections(plan.root, plan.mapping.mapSelections(view.selections))!!
         if (view.install(next)) changed.add(view)
     }
+    merge?.install(resolutions, undo)
     val event = CodeDocumentChange(oldVersion, version, plan.mapping, kind)
     var failure = events.deliver(event)
     for (view in changed) {

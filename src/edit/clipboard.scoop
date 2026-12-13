@@ -31,7 +31,7 @@ public class CodeClipboardContent public constructor(
     }
 }
 
-private val selectionMedia: String get() = "text/x-scoop-editor-selections"
+internal val selectionMedia: String get() = "text/x-scoop-editor-selections"
 
 internal fun decodeClipboard(value: String): CodeClipboardContent? {
     return try {
