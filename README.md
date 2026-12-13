@@ -174,3 +174,11 @@ Linux 和 Windows 的原生协议用例需要一个独立客户端。先运行�
 | Windows x64 | 在已登录的桌面运行 `sco test . --release`。在带 MSVC 和 Windows SDK 的 x64 开发者终端运行 `python validation/desktop.py` | TSF 查询当前行和候选窗坐标、组合输入与提交，独立 UI Automation 客户端读取全文、设置选区与改写正文 |
 
 三平台均用包含 CRLF、中文和 emoji 的正文验证原生输入。常规测试中标为忽略的桌面协议用例由上面的专用入口执行。
+
+## CI 与发布
+
+[CI](.github/workflows/ci.yml) 在 PR 和 `main` 推送上使用 Scoop 0.1.0-alpha.3，按三个目标的锁定依赖检查主库、构建和测试两个示例。Linux x86-64 在无头 Weston 中运行窗口测试。macOS ARM64 和 Windows x64 运行无需 Metal 或 D3D12 的模型测试。桌面协议、AppKit 交互和性能测量使用上面的本地命令。
+
+[Release](.github/workflows/release.yml) 仅在推送 `scoop/scoop.ui.editor/v版本号` 标签时发布。先将改动合入 `main`，再为已验收的提交打标签。发布流程复用同一提交成功的 `main` CI，无匹配记录时重跑。手动运行时只生成可下载的 `registry-candidate`，不读取发布凭据。
+
+候选包来自 Git 快照。Scoop PM 打包后核对坐标和标签，在模拟 S3 桶中验证上传、重试和冲突。只有正式发布作业会读取仓库 secrets `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY` 和 variables `R2_ENDPOINT_URL`、`R2_BUCKET_NAME`。上传后更新[主库索引](https://registry.scoop-lang.org/packages/scoop/scoop.ui.editor.json)和 registry 首页。四个扩展库在各自的 Cone 中维护。
