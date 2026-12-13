@@ -55,7 +55,12 @@ internal fun EditorInk.native(event: TextInputEvent) {
             )
                 return
             val composed = input.composing
-            val reply = input.accept(batch)
+            val reply = try {
+                input.accept(batch)
+            } catch (error: Throwable) {
+                if (!ended) restartInput()
+                throw error
+            }
             when (reply) {
                 case Some(val applied) -> {
                     publish(applied.acknowledgement, batch.origin)
@@ -71,12 +76,7 @@ internal fun EditorInk.native(event: TextInputEvent) {
                     scope.requestLayout()
                 }
 
-                case None -> {
-                    input.synchronize(true);
-                    projectionChanged = true;
-                    retiring = area.restartTextInput();
-                    scope.requestLayout()
-                }
+                case None -> cancelComposition()
             }
         }
     }

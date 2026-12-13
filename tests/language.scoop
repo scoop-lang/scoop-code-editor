@@ -8,6 +8,52 @@ private fun CodeDocument.source(): String = read(Utf8Range(0L, byteLength))
 @Test
 private class CodeLanguageTests {
     @Test
+    fun enterRulesCannotEditTheDocumentBetweenCursors() {
+        val doc = CodeDocument("abc\ndef")
+        val e = CodeEditorState(doc)
+        val other = CodeEditorState(doc)
+        e.setSelections([CodeSelection.caret(1L), CodeSelection.caret(5L)])
+        val calls = ArrayList<String>()
+        doc.language = Some(
+            CodeLanguage(
+                enter = Some(
+                    { before, after ->
+                        calls.add(before + after)
+                        val insert = CodeEdit(Utf8Range(0L, 0L), "XX")
+                        assertEquals(CodeEditResult.Busy, doc.applyEdits(doc.version, [insert]))
+                        assertEquals(CodeEditResult.Busy, other.undo())
+                        assertEquals(CodeEditResult.Busy, other.insertNewline())
+                        CodeEnterIndent.Keep
+                    }
+                )
+            )
+        )
+        assertEquals(CodeEditResult.Applied, e.insertNewline())
+        assertEquals("a\nbc\nd\nef", doc.source())
+        assertEquals("abc", calls[0L])
+        assertEquals("def", calls[1L])
+        assertEquals(1L, doc.version)
+        e.undo()
+        assertEquals("abc\ndef", doc.source())
+        doc.language = Some(CodeLanguage(enter = Some({ _, _ -> throw IllegalStateException() })))
+        assertFailsWith<IllegalStateException> { e.insertNewline() }
+        assertEquals(2L, doc.version)
+        assertEquals(CodeEditResult.Applied, e.redo())
+    }
+
+    @Test
+    fun generatedClosersAreInstalledBeforeNotifyingObservers() {
+        val doc = CodeDocument("", Some(scoopCodeLanguage()))
+        val e = CodeEditorState(doc)
+        val bad = doc.onChange { _ -> throw IllegalStateException() }
+        assertFailsWith<IllegalStateException> { e.typeText("(") }
+        bad.close()
+        assertEquals(CodeEditResult.Unchanged, e.typeText(")"))
+        assertEquals("()", doc.source())
+        assertEquals(2L, e.selections.primary.cursor.byteOffset)
+    }
+
+    @Test
     fun hostWordBoundariesAndSharedRuleChangesReachExistingEditors() {
         val pair = CodePair("<", ">")
         val rules = CodeLanguage(wordPattern = "[a-z]+(?:-[a-z]+)*", autoClosingPairs = [pair])

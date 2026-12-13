@@ -23,6 +23,7 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
     internal var centerReveal = false
     internal var menuStatus = -1
     internal var activeFind: CodeFind? = None
+    internal var occurrences: OccurrenceSearch? = None
     public val find: CodeFind get() = activeFind ?: CodeFind(this)
     internal val lensStore = LensStore(this)
     public fun codeLenses(): CodeLenses = lensStore.create()
@@ -132,16 +133,22 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
     public fun onSelectionChange(listener: (CodeSelections) -> Unit): Closeable = selectionEvents
         .listen(listener)
 
-    public fun setSelections(values: List<CodeSelection>, primaryIndex: Long = 0L) {
+    public fun setSelections(values: List<CodeSelection>, primaryIndex: Long = 0L) = select(
+        CodeSelections(values, primaryIndex),
+        None
+    )
+
+    internal fun select(input: CodeSelections, search: OccurrenceSearch?) {
         if (closed || document.busy)
             throw IllegalStateException(Some("editor is closed or delivering an edit"))
-        val next = normalizedSelections(document.root, CodeSelections(values, primaryIndex)) ?:
+        val next = normalizedSelections(document.root, input) ?:
             throw IllegalArgumentException(Some("invalid editor selections"))
         breakUndoGroup()
-        if (install(next)) selectionEvents.emit(next)
+        if (install(next, search)) selectionEvents.emit(next)
     }
 
-    internal fun install(next: CodeSelections): Boolean {
+    internal fun install(next: CodeSelections, search: OccurrenceSearch? = None): Boolean {
+        occurrences = search
         if (sameSelections(current, next)) return false
         current = next
         return true
@@ -170,6 +177,7 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
         mounted?.stateClosed()
         diagnosticView.dismiss()
         activeFind?.close()
+        occurrences = None
         gotoPanel?.close()
         gotoPanel = None
         actions.clear()

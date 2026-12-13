@@ -35,24 +35,90 @@ private class ViewportCommandTests {
     }
 
     @Test(useProcess = true)
+    fun pendingRevealTracksEditsBeforeTheFirstFrame() {
+        val doc = CodeDocument("abcdef")
+        val e = CodeEditorState(doc)
+        val peer = CodeEditorState(doc)
+        e.goTo(CodePosition(0L, 6L))
+        peer.selectAll()
+        peer.replaceSelections("x")
+        assertEquals(1L, e.selections.primary.cursor.byteOffset)
+        assertEquals(1L, e.reveal!!.end)
+        peer.undo()
+        assertEquals(6L, e.reveal!!.end)
+        peer.redo()
+        val bad = doc.onChange { _ -> throw IllegalStateException() }
+        runViewport(e) { stage, _ ->
+            assertTrue(e.caretRect(e.selections.primary.cursor) != None)
+            if (stage == 0) {
+                assertFailsWith<IllegalStateException> { peer.typeText("中") }
+                bad.close()
+                assertEquals("x中", e.mounted!!.semanticValue)
+                assertEquals(doc.version, e.mounted!!.input.version)
+                false
+            } else {
+                assertEquals(4L, e.selections.primary.cursor.byteOffset)
+                true
+            }
+        }
+    }
+
+    @Test(useProcess = true)
+    fun deleteToVisualLineStartKeepsTheTextToTheRightOfTheCaret() {
+        val doc = CodeDocument("    x")
+        val e = CodeEditorState(doc)
+        e.setSelections([CodeSelection.caret(1L)])
+        runViewport(e) { stage, _ ->
+            when (stage) {
+                case 0 -> {
+                    assertTrue(e.runAction("edit.deleteToLineStart"))
+                    assertEquals("   x", doc.read(doc.lineRange(0L)))
+                    assertEquals(0L, e.selections.primary.cursor.byteOffset)
+                    false
+                }
+
+                case 1 -> {
+                    assertTrue(e.runAction("edit.deleteToLineStart"))
+                    assertEquals(1L, doc.version)
+                    assertEquals(CodeEditResult.Applied, e.undo())
+                    assertEquals("    x", doc.read(doc.lineRange(0L)))
+                    assertEquals(1L, e.selections.primary.cursor.byteOffset)
+                    false
+                }
+
+                else -> {
+                    assertTrue(e.runAction("cursor.home"))
+                    assertEquals(4L, e.selections.primary.cursor.byteOffset)
+                    true
+                }
+            }
+        }
+    }
+
+    @Test(useProcess = true)
     fun columnSelectionMultiCursorHistoryAndViewportActionsUseShapedRows() {
-        val p = ViewportCommandProbe()
-        UiHost(
-            onRootError = { _, error -> throw error },
-            handler = { host, app, event -> p.event(host, app, event) }
-        )
-            .use { h -> Application().run(h) }
-        assertTrue(p.finished)
+        val columns = ColumnSelectionScenario()
+        runViewport(columns.editor) { stage, frame -> columns.advance(stage, frame) }
     }
 }
 
-private class ViewportCommandProbe {
-    val doc = CodeDocument("\t中x!\n\t中文!\n\tx!\nrows\nrows\nrows\n" + "tail\n".repeat(110L))
-    val editor = CodeEditorState(doc)
+private fun runViewport(editor: CodeEditorState, check: (Int, EditorFrame) -> Boolean) {
+    val p = ViewportCommandProbe(editor, check)
+    UiHost(
+        onRootError = { _, error -> throw error },
+        handler = { host, app, event -> p.event(host, app, event) }
+    )
+        .use { h -> Application().run(h) }
+    assertTrue(p.finished)
+}
+
+private class ViewportCommandProbe(
+    val editor: CodeEditorState,
+    val check: (Int, EditorFrame) -> Boolean
+) {
     private val end = MonotonicTimeSource.now() + Duration.seconds(18L)
     private var stage = 0
     private var queued = false
-    private var saved: CodeViewState? = None
     var finished = false
     fun event(host: UiHost, app: ActiveApplication, event: ApplicationEvent) {
         when (event) {
@@ -72,13 +138,16 @@ private class ViewportCommandProbe {
             case AboutToWait -> {
                 val ink = editor.mounted ?: return
                 val frame = ink.currentFrame() ?: return
-                if (queued || finished || frame.document.version != doc.version) return
+                if (queued || finished || frame.document.version != editor.document.version) return
                 queued = true
                 app
                     .proxy()
                     .post { a ->
-                        queued = false;
-                        advance(a)
+                        queued = false
+                        val current = ink.currentFrame() ?: return@post
+                        finished = check(stage, current)
+                        stage += 1
+                        if (finished) a.requestExit()
                     }
             }
 
@@ -87,9 +156,14 @@ private class ViewportCommandProbe {
             else -> {}
         }
     }
-    private fun advance(app: ActiveApplication) {
-        val ink = editor.mounted!!
-        val frame = ink.currentFrame() ?: return
+}
+
+private class ColumnSelectionScenario {
+    val doc = CodeDocument("\t中x!\n\t中文!\n\tx!\nrows\nrows\nrows\n" + "tail\n".repeat(110L))
+    val editor = CodeEditorState(doc)
+    private var saved: CodeViewState? = None
+
+    fun advance(stage: Int, frame: EditorFrame): Boolean {
         when (stage) {
             case 0 -> {
                 editor.setSelections([CodeSelection.caret(1L)])
@@ -168,13 +242,19 @@ private class ViewportCommandProbe {
                     rect.y >= reading.pixelY - 1.0 && rect.y <= reading.pixelY + 1.0,
                     Some(f"reading anchor was at ${reading.pixelY}, restored at ${rect.y}")
                 )
-                finished = true
-                app.requestExit()
+                val pending = CodeEditorState(doc)
+                pending.restoreViewState(reading)
+                doc.applyEdits(doc.version, [CodeEdit(Utf8Range(0L, 0L), "中")])
+                assertEquals(pos.byteOffset + 3L, pending.pendingReading!!.offset)
+                editor.undo()
+                assertEquals(pos.byteOffset, pending.pendingReading!!.offset)
+                pending.close()
+                return true
             }
 
             else -> {}
         }
-        stage += 1
+        return false
     }
 }
 

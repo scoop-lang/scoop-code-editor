@@ -57,6 +57,12 @@ public class CodeEditMap internal constructor(
             val r = s.range
             val start = map(r.start, CodeStickiness.After)
             val end = if (r.start == r.end) start else map(r.end, CodeStickiness.Before)
+            if (end < start) {
+                // Both endpoints were consumed by the same replacement.
+                val caret = TextPosition(start, s.cursor.affinity)
+                values.add(CodeSelection(caret, caret))
+                continue
+            }
             val a = if (s.forward) start else end
             val b = if (s.forward) end else start
             values

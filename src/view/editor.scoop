@@ -107,39 +107,7 @@ internal class EditorInk(private val props: Props<EditorContents>, scope: Compon
         change = Some(
             editor
                 .document
-                .onChange { event ->
-                    val request = editor.scroll.requestRevision
-                    val previous = when (val held = layoutEngine.anchor) {
-                        case Some(_) -> held
-                        case None ->
-                            when (val frame = accepted) {
-                                case Some(val value) ->
-                                    if (value.scrollRevision == request)
-                                        value.readingAnchor(request)
-                                    else
-                                        None
-                                case None -> None
-                            }
-                    }
-                    when (previous) {
-                        case Some(val a) ->
-                            layoutEngine.anchor = Some(
-                                ReadingAnchor(
-                                    event.mapping.map(a.offset),
-                                    a.screenY,
-                                    a.request,
-                                    a.affinity
-                                )
-                            )
-                        case None -> {}
-                    }
-                    when (editor.reveal) {
-                        case Some(val r) ->
-                            editor.reveal = Some(
-                                Utf8Range(event.mapping.map(r.start), event.mapping.map(r.end))
-                            );
-                        case None -> {}
-                    }
+                .onChange { _ ->
                     refreshInput()
                     syncSemantics()
                     scope.requestLayout()

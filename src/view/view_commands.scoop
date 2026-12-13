@@ -108,6 +108,36 @@ public fun CodeEditorState.restoreViewState(saved: CodeViewState) {
     }
 }
 
+internal fun CodeEditorState.mapViewport(mapping: CodeEditMap) {
+    when (reveal) {
+        case Some(val r) -> reveal = Some(Utf8Range(mapping.map(r.start), mapping.map(r.end)))
+        case None -> {}
+    }
+    val ink = mounted
+    val previous = when (ink) {
+        case None -> pendingReading
+
+        case Some(val view) -> {
+            val request = scroll.requestRevision
+            val frame = view.accepted
+            when (view.layoutEngine.anchor) {
+                case Some(val anchor) -> Some(anchor)
+                case None ->
+                    if (frame?.scrollRevision == Some(request))
+                        frame!!.readingAnchor(request)
+                    else
+                        None
+            }
+        }
+    }
+    val a = previous ?: return
+    val next = Some(ReadingAnchor(mapping.map(a.offset), a.screenY, a.request, a.affinity))
+    when (ink) {
+        case Some(val view) -> view.layoutEngine.anchor = next
+        case None -> pendingReading = next
+    }
+}
+
 public fun CodeEditorState.goTo(position: CodePosition) {
     val offset = document.clampPosition(position)
     setSelections([CodeSelection.caret(offset)])

@@ -1,0 +1,82 @@
+package scoop.ui.editor
+
+import scoop.window.Utf8Range
+
+internal fun Array<SearchHit>.indexOfMatch(selection: Utf8Range): Long {
+    var low = 0L
+    var high = size
+    while (low < high) {
+        val m = low + (high - low) / 2L
+        if (this[m].range.start < selection.start) low = m + 1L else high = m
+    }
+    var i = low
+    while (i < size && this[i].range.start == selection.start) {
+        if (this[i].range == selection) return i
+        i += 1L
+    }
+    return -1L
+}
+
+internal fun CodeEditorState.visitMatch(
+    hits: Array<SearchHit>,
+    backward: Boolean,
+    append: Boolean,
+    skip: Boolean,
+    search: OccurrenceSearch? = None
+): Boolean {
+    if (hits.size == 0L) return false
+    val old = selections
+    val step = if (backward) -1L else 1L
+    val current = hits.indexOfMatch(old.primary.range)
+    var index = current + step
+    if (current < 0L) {
+        index = if (backward) hits.size - 1L else 0L
+        if (backward) {
+            while (index >= 0L && hits[index].range.end > old.primary.range.start)
+                index -= 1L
+        } else {
+            while (index < hits.size && hits[index].range.start < old.primary.range.end)
+                index += 1L
+        }
+    }
+    val values = ArrayList<CodeSelection>()
+    if (append || skip)
+        for (j in 0L..<old.values.size)
+            if (!skip || j != old.primaryIndex) values.add(old.values[j])
+    var remaining = hits.size
+    while (remaining > 0L) {
+        index = (index + hits.size) % hits.size
+        val r = hits[index].range
+        var present = false
+        if (append || skip)
+            for (s in old.values)
+                if (s.range == r) {
+                    present = true
+                    break
+                }
+        if (!present) {
+            values.add(CodeSelection.offsets(r.start, r.end))
+            select(CodeSelections(values, values.size - 1L), search)
+            revealRange(r)
+            return true
+        }
+        index += step
+        remaining -= 1L
+    }
+    return false
+}
+
+internal fun CodeEditorState.selectMatches(
+    hits: Array<SearchHit>,
+    search: OccurrenceSearch? = None
+): Boolean {
+    if (hits.size == 0L) return false
+    val current = hits.indexOfMatch(selections.primary.range)
+    val values = Array<CodeSelection>(hits.size) { i ->
+        val r = hits[i].range
+        CodeSelection.offsets(r.start, r.end)
+    }
+    select(CodeSelections(values, if (current < 0L) 0L else current), search)
+    revealRange(selections.primary.range)
+    return true
+}

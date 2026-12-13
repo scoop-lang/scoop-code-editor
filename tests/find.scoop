@@ -1,10 +1,215 @@
 package scoop.ui.editor
 
 import scoop.test.*
+import scoop.text.repeat
 import scoop.window.Utf8Range
 
 @Test
 private class AdvancedFindTests {
+    @Test
+    fun earlierListenersCanReadTheNewSearchScopeEvenAfterTheDocumentShrinks() {
+        val doc = CodeDocument("prefix cat")
+        val e = CodeEditorState(doc)
+        val seen = ArrayList<Long>()
+        doc.onChange { _ -> seen.add(e.find.matchCount) }
+        val f = e.find
+        e.setSelections([CodeSelection.offsets(7L, 10L)])
+        f.openPanel()
+        assertTrue(f.restrictToSelections(true))
+        f.closePanel()
+        doc.applyEdits(doc.version, [CodeEdit(Utf8Range(0L, 7L), "")])
+        assertEquals(1L, seen[0L])
+        assertEquals(Utf8Range(0L, 3L), f.matches[0L])
+        f.openPanel()
+        e.replaceSelections("dog")
+        assertEquals(0L, seen[1L])
+        assertEquals(0L, f.matchCount)
+    }
+
+    @Test
+    fun scopedLiteralSearchStartsAtTheSelectionAndContinuesAcrossPieces() {
+        for (prefix in ["", "x".repeat(4094L)]) {
+            val doc = CodeDocument(prefix + "aaa")
+            val e = CodeEditorState(doc)
+            val from = prefix.byteLength + 1L
+            e.setSelections([CodeSelection.offsets(doc.byteLength, from)])
+            val f = e.find
+            assertTrue(f.restrictToSelections(true))
+            f.query = "aa"
+            assertEquals(1L, f.matchCount)
+            assertEquals(Utf8Range(from, doc.byteLength), f.matches[0L])
+            f.replacement = "中"
+            assertEquals(CodeEditResult.Applied, f.replaceAll())
+            assertEquals(prefix + "a中", doc.read(doc.lineRange(0L)))
+            e.undo()
+            assertEquals(1L, f.matchCount)
+            e.close()
+        }
+    }
+
+    @Test
+    fun scopedRegexKeepsGreedyCapturesInsideEachSelection() {
+        val doc = CodeDocument("zaaaz")
+        val e = CodeEditorState(doc)
+        val f = e.find
+        e.setSelections([CodeSelection.offsets(1L, 4L)])
+        assertTrue(f.restrictToSelections(true))
+        f.options = CodeFindOptions(regex = true)
+        f.query = ".+"
+        f.replacement = "Q"
+        assertEquals(CodeEditResult.Applied, f.replaceAll())
+        assertEquals("zQz", doc.read(doc.lineRange(0L)))
+        e.undo()
+        assertEquals(Utf8Range(1L, 4L), f.matches[0L])
+        e.selectAll()
+        e.replaceSelections("中12🙂34尾")
+        e.setSelections([CodeSelection.offsets(3L, 5L), CodeSelection.offsets(9L, 11L)])
+        assertTrue(f.restrictToSelections(true))
+        f.query = "^(.+)$"
+        f.replacement = "[$1]"
+        assertEquals(CodeEditResult.Applied, f.replaceAll())
+        assertEquals("中[12]🙂[34]尾", doc.read(doc.lineRange(0L)))
+        e.undo()
+        assertEquals("中12🙂34尾", doc.read(doc.lineRange(0L)))
+    }
+
+    @Test
+    fun adjacentSearchScopesKeepTheirBoundariesAndShareZeroWidthHits() {
+        val doc = CodeDocument("abc")
+        val e = CodeEditorState(doc)
+        e.setSelections([CodeSelection.offsets(0L, 1L), CodeSelection.offsets(1L, 3L)])
+        val f = e.find
+        assertTrue(f.restrictToSelections(true))
+        f.query = "ab"
+        assertEquals(0L, f.matchCount)
+        f.options = CodeFindOptions(regex = true)
+        f.query = "^|$"
+        assertEquals(3L, f.matchCount)
+        assertEquals(Utf8Range(1L, 1L), f.matches[1L])
+        f.replacement = "!"
+        assertEquals(CodeEditResult.Applied, f.replaceAll())
+        assertEquals("!a!bc!", doc.read(doc.lineRange(0L)))
+        f.query = "!"
+        assertEquals(3L, f.matchCount)
+    }
+
+    @Test
+    fun caretOccurrencesKeepWholeWordsAndExplicitSelectionsKeepSubstrings() {
+        val doc = CodeDocument("cat catalog cat", Some(scoopCodeLanguage()))
+        val e = CodeEditorState(doc)
+        e.setSelections([CodeSelection.caret(1L)])
+        assertTrue(e.runAction("selection.addNextMatch"))
+        assertTrue(e.runAction("selection.addNextMatch"))
+        assertEquals(Utf8Range(12L, 15L), e.selections.primary.range)
+        e.typeText("dog")
+        assertEquals("dog catalog dog", doc.read(doc.lineRange(0L)))
+        e.undo()
+        e.setSelections([CodeSelection.offsets(0L, 3L)])
+        e.runAction("selection.addNextMatch")
+        e.typeText("dog")
+        assertEquals("dog dogalog cat", doc.read(doc.lineRange(0L)))
+    }
+
+    @Test
+    fun occurrenceCommandsShareLanguageWordBoundariesUntilTheSelectionChanges() {
+        val lang = CodeLanguage(wordPattern = "[a-z]+(?:-[a-z]+)*")
+        val doc = CodeDocument("cat cat-cat cat\ncat", Some(lang))
+        val e = CodeEditorState(doc)
+        e.runAction("selection.addNextMatch")
+        e.runAction("selection.addPreviousMatch")
+        assertEquals(16L, e.selections.primary.range.start)
+        e.runAction("selection.skipMatch")
+        assertEquals(12L, e.selections.primary.range.start)
+        e.runAction("selection.allMatches")
+        assertEquals(3L, e.selections.values.size)
+        e.setSelections([CodeSelection.caret(0L)])
+        e.runAction("selection.addNextMatch")
+        e.setSelections([CodeSelection.offsets(0L, 3L)])
+        e.runAction("selection.addNextMatch")
+        assertEquals(4L, e.selections.primary.range.start)
+    }
+
+    @Test
+    fun occurrenceCommandsDoNotInheritOrReplaceTheHiddenSearch() {
+        val e = CodeEditorState(CodeDocument("one cat cat"))
+        val f = e.find
+        e.setSelections([CodeSelection.offsets(0L, 3L)])
+        f.openPanel()
+        assertTrue(f.restrictToSelections(true))
+        f.options = CodeFindOptions(matchCase = false, regex = true)
+        f.query = "O.e"
+        f.closePanel()
+        e.setSelections([CodeSelection.caret(5L)])
+        e.runAction("selection.addNextMatch")
+        e.runAction("selection.addNextMatch")
+        assertEquals("cat\ncat", e.selectedText())
+        assertEquals("O.e", f.query)
+        assertTrue(f.inSelection && f.options.regex && !f.options.matchCase)
+        assertTrue(e.runAction("find.next"))
+        assertEquals("one", e.selectedText())
+    }
+
+    @Test
+    fun closedPanelKeepsThirtyThousandMatchesInvalidatedWhileTyping() {
+        val count = 30000L
+        val e = CodeEditorState(CodeDocument("    row\n".repeat(count)))
+        val f = e.find
+        f.openPanel()
+        f.query = "row"
+        f.closePanel()
+        assertEquals(count, f.matchCount)
+        for (ch in "abcdefghij") {
+            assertEquals(CodeEditResult.Applied, e.typeText(ch.toString()))
+            assertFalse(f.hasCurrentResults)
+        }
+        assertTrue(e.runAction("find.next"))
+        assertEquals(Utf8Range(14L, 17L), e.selections.primary.range)
+        assertEquals(count, f.matchCount)
+        e.close()
+    }
+
+    @Test
+    fun closedPanelDefersMatchingUntilUseAndKeepsTheMappedSearchRegion() {
+        val doc = CodeDocument("prefix row row tail")
+        val e = CodeEditorState(doc)
+        fun highlightCount(): Long {
+            val marks = ArrayList<CodeDecoration>()
+            e.decorationStore.collect(Utf8Range(0L, doc.byteLength), marks)
+            return marks.size
+        }
+        e.setSelections([CodeSelection.offsets(7L, 14L)])
+        val f = e.find
+        f.openPanel()
+        f.query = "row"
+        f.replacement = "x"
+        assertTrue(f.restrictToSelections(true))
+        assertEquals(2L, highlightCount())
+        f.closePanel()
+        assertEquals(0L, highlightCount())
+        e.setSelections([CodeSelection.caret(0L)])
+        e.typeText(">")
+        e.typeText(">")
+        assertFalse(f.hasCurrentResults)
+        assertEquals(0L, highlightCount())
+        assertTrue(e.runAction("find.next"))
+        assertTrue(f.hasCurrentResults)
+        assertEquals(Utf8Range(9L, 12L), e.selections.primary.range)
+        assertEquals(0L, highlightCount())
+        f.openPanel()
+        assertEquals(2L, highlightCount())
+        f.closePanel()
+        e.setSelections([CodeSelection.caret(0L)])
+        e.typeText("row ")
+        assertFalse(f.hasCurrentResults)
+        assertEquals(CodeEditResult.Applied, f.replaceAll())
+        assertEquals("row >>prefix x x tail", doc.read(doc.lineRange(0L)))
+        assertEquals(0L, f.matchCount)
+        e.undo()
+        assertFalse(f.hasCurrentResults)
+        assertEquals(2L, f.matches.size)
+        assertEquals(0L, highlightCount())
+    }
+
     @Test
     fun unicodeWholeWordSelectionAndRegexCaptures() {
         val doc = CodeDocument("前 A12 xA34 A56 后\nA78")

@@ -14,6 +14,63 @@ private fun caretsAfter(map: CodeEditMap, count: Long): CodeSelections = CodeSel
 @Test
 private class EditorTransactionTests {
     @Test
+    fun replacedSelectionInteriorsCollapseWithoutSelectingTheReplacement() {
+        val doc = CodeDocument("012345")
+        val left = CodeEditorState(doc)
+        val right = CodeEditorState(doc)
+        left.setSelections([CodeSelection.offsets(2L, 4L)])
+        right.setSelections([CodeSelection.offsets(4L, 2L)])
+        assertEquals(CodeEditResult.Applied, doc.applyEdits(0L, [edit(1L, 5L, "ABC")]))
+        assertEquals(CodeSelection.caret(4L), left.selections.primary)
+        assertEquals(CodeSelection.caret(4L), right.selections.primary)
+        left.typeText("!")
+        assertEquals("0ABC!5", allText(doc))
+        assertEquals(5L, right.selections.primary.cursor.byteOffset)
+        left.undo()
+        left.setSelections([CodeSelection.offsets(0L, 2L)])
+        right.setSelections([CodeSelection.offsets(4L, 1L)])
+        doc.applyEdits(doc.version, [edit(1L, 4L, "中")])
+        assertEquals("0", left.selectedText())
+        assertEquals("中", right.selectedText())
+        assertFalse(right.selections.primary.forward)
+    }
+
+    @Test
+    fun failingObserversStillDeliverCommittedChangesAndSelectionsToBothViews() {
+        val doc = CodeDocument("a")
+        val left = CodeEditorState(doc)
+        val right = CodeEditorState(doc)
+        val first = IllegalArgumentException(Some("first"))
+        val seen = ArrayList<String>()
+        val bad = doc.onChange { _ -> throw first }
+        val search = left.find
+        search.query = "a"
+        val removed = right.onSelectionChange { _ -> seen.add("removed") }
+        doc
+            .onChange { _ ->
+                removed.close()
+                seen.add("document")
+            }
+        val second = left.onSelectionChange { _ -> throw IllegalStateException() }
+        left.onSelectionChange { _ -> seen.add("left") }
+        right.onSelectionChange { _ -> seen.add("right") }
+        val thrown = assertFailsWith<IllegalArgumentException> { left.typeText("a") }
+        assertSame(first, thrown)
+        assertEquals(1L, doc.version)
+        assertEquals("aa", allText(doc))
+        assertEquals(2L, search.matchCount)
+        assertEquals(3L, seen.size)
+        assertEquals("document", seen[0L])
+        assertEquals("left", seen[1L])
+        assertEquals("right", seen[2L])
+        bad.close()
+        second.close()
+        assertEquals(CodeEditResult.Applied, right.undo())
+        assertEquals("a", allText(doc))
+        assertEquals(1L, search.matchCount)
+    }
+
+    @Test
     fun batchMappingUsesCallerOrderAndPublishesBothViewsTogether() {
         val doc = CodeDocument("a中\r\nb")
         val left = CodeEditorState(doc)

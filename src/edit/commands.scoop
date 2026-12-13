@@ -114,12 +114,18 @@ public fun CodeEditorState.deleteGrapheme(forward: Boolean): CodeEditResult {
                 generatedDeletion(r.start) ?: Utf8Range(offset, r.start)
         }
         if (r.start == r.end) continue
-        val i = edits.size - 1L
-        if (i >= 0L && edits[i].range.end > r.start) {
+        // A backspace can extend left across several earlier selections.
+        while (edits.size > 0L) {
+            val i = edits.size - 1L
             val old = edits[i].range
-            edits[i] = CodeEdit(Utf8Range(old.start, if (old.end > r.end) old.end else r.end), "")
-        } else
-            edits.add(CodeEdit(r, ""))
+            if (old.end <= r.start) break
+            r = Utf8Range(
+                if (old.start < r.start) old.start else r.start,
+                if (old.end > r.end) old.end else r.end
+            )
+            edits.removeAt(i)
+        }
+        edits.add(CodeEdit(r, ""))
     }
     return executeEdits(
         document.version,

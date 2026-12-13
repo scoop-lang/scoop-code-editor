@@ -1,18 +1,13 @@
 package scoop.ui.editor
 
 import scoop.regex.Regex
+import scoop.text.indexOf
 import scoop.window.*
 
 private fun CodeDocument.wordRanges(line: Long, pattern: String): Array<Utf8Range> {
     val r = lineRange(line)
     val row = read(r)
-    val offsets = ArrayList<Long>()
-    var total = r.start
-    for (ch in row) {
-        offsets.add(total);
-        total += scalarBytes(ch)
-    }
-    offsets.add(total)
+    val offsets = scalarByteOffsets(row, r.start)
     val words = ArrayList<Utf8Range>()
     Regex(pattern)
         .use { expr ->
@@ -51,6 +46,40 @@ internal fun CodeDocument.languageWordEdge(offset: Long, forward: Boolean, patte
 
 internal val defaultWordPattern: String get() = "[\\p{L}\\p{M}\\p{N}_]+"
 
+// A sequence of occurrence commands has its own query and never owns panel highlights.
+internal class OccurrenceSearch(private val text: String, private val wordPattern: String?) {
+    private var cached: Array<SearchHit>? = None
+
+    internal fun matches(doc: CodeDocument): Array<SearchHit> {
+        val result = cached ?:
+            when (wordPattern) {
+                case Some(val pattern) -> words(doc, pattern)
+                case None -> searchSnapshot(doc.snapshot(), text, CodeFindOptions(), None)
+            }
+        cached = Some(result)
+        return result
+    }
+
+    private fun words(doc: CodeDocument, pattern: String): Array<SearchHit> {
+        val hits = ArrayList<SearchHit>()
+        Regex(pattern)
+            .use { expr ->
+                for (line in 0L..<doc.lineCount) {
+                    val range = doc.lineRange(line)
+                    val row = doc.read(range)
+                    if (row.indexOf(text) < 0L) continue
+                    val offsets = scalarByteOffsets(row, range.start)
+                    for (word in expr.findAll(row)) {
+                        if (word.value != text) continue
+                        val start = offsets[word.range.start]
+                        hits.add(SearchHit(Utf8Range(start, start + text.byteLength)))
+                    }
+                }
+            }
+        return hits.toArray()
+    }
+}
+
 private fun CodeEditorState.matchFromSelection(
     backward: Boolean,
     all: Boolean,
@@ -58,30 +87,26 @@ private fun CodeEditorState.matchFromSelection(
 ): Boolean {
     val original = selections
     val r = original.primary.range
-    val fromCaret = r.start == r.end
-    val word = if (fromCaret)
-        document.wordRangeAt(r.start, document.language?.wordPattern ?: defaultWordPattern)
-    else
-        r
-    if (word.start == word.end) return false
-    val controller = find
-    controller.options = CodeFindOptions(matchCase = true)
-    controller.query = document.read(word)
-    if (fromCaret) {
-        setSelections(
-            Array<CodeSelection>(original.values.size) { i ->
-                if (i == original.primaryIndex)
-                    CodeSelection.offsets(word.start, word.end)
-                else
-                    original.values[i]
-            },
-            original.primaryIndex
-        )
+    val search = if (r.start == r.end) {
+        val pattern = document.language?.wordPattern ?: defaultWordPattern
+        val word = document.wordRangeAt(r.start, pattern)
+        if (word.start == word.end) return false
+        val started = OccurrenceSearch(document.read(word), Some(pattern))
+        val values = Array<CodeSelection>(original.values.size) { i ->
+            if (i == original.primaryIndex)
+                CodeSelection.offsets(word.start, word.end)
+            else
+                original.values[i]
+        }
+        select(CodeSelections(values, original.primaryIndex), Some(started))
         if (!all && !skip) return true
-    }
-    if (all) return controller.selectAllMatches()
-    if (skip) return controller.skip(backward)
-    return if (backward) controller.previous(true) else controller.next(true)
+        started
+    } else
+        occurrences ?: OccurrenceSearch(document.read(r), None)
+
+    val hits = search.matches(document)
+    if (all) return selectMatches(hits, Some(search))
+    return visitMatch(hits, backward, !skip, skip, Some(search))
 }
 
 internal fun CodeEditorState.installFindActions() {

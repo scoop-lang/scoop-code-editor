@@ -6,6 +6,33 @@ import scoop.window.Utf8Range
 @Test
 private class EditorCommandTests {
     @Test
+    fun indentationBackspaceMergesEveryOverlappingDeletion() {
+        val doc = CodeDocument("    X")
+        val e = CodeEditorState(doc)
+        e.setSelections([CodeSelection.offsets(1L, 2L), CodeSelection.caret(4L)], 1L)
+        assertEquals(CodeEditResult.Applied, e.deleteGrapheme(false))
+        assertEquals("X", doc.read(doc.lineRange(0L)))
+        assertEquals(1L, e.selections.values.size)
+        assertEquals(CodeSelection.caret(0L), e.selections.primary)
+        assertEquals(CodeEditResult.Applied, e.undo())
+        assertEquals("    X", doc.read(doc.lineRange(0L)))
+        assertEquals(1L, e.selections.primaryIndex)
+        e
+            .setSelections(
+                [
+                    CodeSelection.offsets(1L, 0L),
+                    CodeSelection.offsets(2L, 3L),
+                    CodeSelection.caret(4L)
+                ]
+            )
+        assertEquals(CodeEditResult.Applied, e.deleteGrapheme(false))
+        assertEquals("X", doc.read(doc.lineRange(0L)))
+        e.undo()
+        assertEquals(3L, e.selections.values.size)
+        assertFalse(e.selections.primary.forward)
+    }
+
+    @Test
     fun graphemesMoveDeleteAndUndoAcrossMixedEndings() {
         val doc = CodeDocument("A👩‍💻é\r\n中\r")
         val state = CodeEditorState(doc)
