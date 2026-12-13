@@ -1,0 +1,19 @@
+schema = 1
+
+[cone]
+group = "scoop"
+name = "scoop.ui.editor.textmate"
+version = "0.1.0"
+kind = "library"
+
+[dependencies]
+"scoop:scoop.std" = "0.1.0"
+"scoop:scoop.window" = "0.1.0"
+"scoop:scoop.textmate" = {version = "0.1.0", path = "../scoop.textmate"}
+"scoop:scoop.ui.editor" = {version = "0.1.0", path = "../.."}
+
+[test-dependencies]
+"scoop:scoop.test" = "0.1.0"
+
+[[examples]]
+path = "examples/split"

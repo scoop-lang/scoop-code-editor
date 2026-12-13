@@ -1,0 +1,32 @@
+package scoop.examples.textmate
+
+import scoop.test.*
+import scoop.ui.editor.*
+import scoop.window.Utf8Range
+
+@Test
+private class SplitTests {
+    @Test
+    fun editingOneViewRecolorsTheOtherAndUndoRestoresTheNestedComment() {
+        SplitSession()
+            .use { session ->
+                val left = session.left
+                val right = session.right
+                assertTrue(left.document === right.document)
+                assertTrue(left.options.theme !== right.options.theme)
+                assertEquals("comment", right.document.lineTokens(2L)[0L].category)
+                val start = left.document.lineRange(1L).start
+                val edit = CodeEdit(Utf8Range(start, start + 1L), "")
+                assertEquals(
+                    CodeEditResult.Applied,
+                    left.document.applyEdits(left.document.version, [edit])
+                )
+                val line = right.document.lineTokens(2L)
+                assertEquals("keyword", line[0L].category)
+                assertEquals("string", line[1L].category)
+                assertEquals("number", right.document.lineTokens(3L)[1L].category)
+                assertEquals(CodeEditResult.Applied, right.undo())
+                assertEquals("comment", left.document.lineTokens(3L)[0L].category)
+            }
+    }
+}

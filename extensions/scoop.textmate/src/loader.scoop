@@ -1,0 +1,177 @@
+package scoop.textmate
+
+import scoop.collections.*
+import scoop.json.*
+import scoop.regex.*
+import scoop.text.*
+
+private enum Entry {
+    Include(val group: Group), Scan(val rule: Rule)
+}
+
+private class Group(val id: Long, val at: RulePath) {
+    val entries = ArrayList<Entry>()
+    val compiled = RuleSet()
+
+    // A second visit to an include can only offer the same matches later in
+    // priority order. A region's children start a fresh search after its begin.
+    fun expand() {
+        val seen = HashSet<Long>()
+        val pending = ArrayList<Entry>()
+        val rules = ArrayList<Rule>()
+        pending.add(Entry.Include(this))
+        while (pending.size > 0L) {
+            when (pending.removeAt(pending.size - 1L)) {
+                case Scan(val rule) -> rules.add(rule)
+
+                case Include(val group) -> {
+                    if (!seen.add(group.id)) continue
+                    var n = group.entries.size
+                    while (n > 0L) {
+                        n -= 1L
+                        pending.add(group.entries[n])
+                    }
+                }
+            }
+        }
+        compiled.rules = rules.toArray()
+    }
+}
+
+private class Source(val fields: Fields, val root: Group) {
+    val repository = HashMap<String, Group>()
+}
+
+internal class GrammarLoader {
+    private val expressions = ArrayList<Regex>()
+    private val sources = HashMap<String, Source>()
+    private val regions = ArrayList<Group>()
+
+    internal fun load(json: String, included: Map<String, String>, name: String): TextMateGrammar {
+        try {
+            val primary = register(parseSource(json, name), None)
+            val scope = primary.fields.string("scopeName")
+            for (item in included)
+                register(parseSource(item.value, item.key), Some(item.key))
+            compileSource(primary)
+            for (item in sources)
+                if (item.key != scope) compileSource(item.value)
+            primary.root.expand()
+            for (group in regions)
+                group.expand()
+            return TextMateGrammar(scope, primary.root.compiled, expressions.toArray())
+        } catch (error: Throwable) {
+            for (regex in expressions)
+                regex.close()
+            throw error
+        }
+    }
+
+    private var nextId = 0L
+    private fun group(at: RulePath): Group {
+        val result = Group(nextId, at)
+        nextId += 1L
+        return result
+    }
+
+    private fun register(fields: Fields, expected: String?): Source {
+        val scope = fields.string("scopeName")
+        val at = fields.at.field("scopeName")
+        if (!isStaticScope(scope)) throw at.error("expected a static scope name")
+        if (expected != None && expected!! != scope)
+            throw at.error("included scope name does not match its key")
+        if (sources.containsKey(scope)) throw at.error("duplicate grammar scope")
+        val source = Source(fields, group(fields.at.field("patterns")))
+        sources.put(scope, source)
+        when (fields.value["repository"]) {
+            case Some(val repository) -> {
+                val path = fields.at.field("repository")
+                if (repository.kind != JsonValueKind.Object)
+                    throw path.error("expected a repository object")
+                for (key in repository.keys())
+                    source.repository.put(key, group(path.field(key)))
+            }
+
+            case None -> {}
+        }
+        return source
+    }
+
+    private fun compileSource(source: Source) {
+        patterns(source, source.fields, source.root)
+        val repository = source.fields.value["repository"] ?: return
+        for ((key, value) in repository.members()) {
+            val target = source.repository[key]!!
+            add(source, Fields(value, target.at), target)
+        }
+    }
+
+    private fun patterns(source: Source, fields: Fields, target: Group) {
+        val at = fields.at.field("patterns")
+        val list = fields.value["patterns"] ?: throw at.error("missing patterns")
+        if (list.kind != JsonValueKind.Array) throw at.error("expected an array")
+        for (i in 0L..<list.size)
+            add(source, Fields(list[i], at.element(i)), target)
+    }
+
+    private fun resolve(source: Source, key: String, path: RulePath): Group {
+        if (key == "$self") return source.root
+        if (key.startsWith("#"))
+            return source.repository[key.substring(1L)] ?:
+                throw path.error(f"unknown repository entry ${key}")
+        val scope = key.substringBefore("#")
+        val external = sources[scope] ?: throw path.error(f"unknown grammar ${scope}")
+        if (scope == key) return external.root
+        return external.repository[key.substring(scope.charLength + 1L)] ?:
+            throw path.error(f"unknown repository entry ${key}")
+    }
+
+    private fun add(source: Source, fields: Fields, target: Group) {
+        val value = fields.value
+        if (value.containsKey("include")) {
+            fields.check(setOf("include"))
+            val group = resolve(source, fields.string("include"), fields.at.field("include"))
+            target.entries.add(Entry.Include(group))
+        } else if (value.containsKey("match")) {
+            fields.check(setOf("match", "name", "captures"))
+            val pattern = expression(fields, "match", "captures")
+            target.entries.add(Entry.Scan(Rule(pattern, fields.names("name"), None)))
+        } else if (value.containsKey("begin")) {
+            fields
+                .check(
+                    setOf(
+                        "begin", "end", "name", "contentName", "patterns", "captures",
+                        "beginCaptures", "endCaptures", "applyEndPatternLast"
+                    )
+                )
+            val begin = expression(fields, "begin", "beginCaptures")
+            val end = expression(fields, "end", "endCaptures")
+            val body = group(fields.at.field("patterns"))
+            if (value.containsKey("patterns")) {
+                patterns(source, fields, body)
+                regions.add(body)
+            }
+            val region = Region(end, fields.endLast(), fields.names("contentName"), body.compiled)
+            target.entries.add(Entry.Scan(Rule(begin, fields.names("name"), Some(region))))
+        } else {
+            fields.check(setOf("patterns"))
+            patterns(source, fields, target)
+        }
+    }
+
+    private fun expression(fields: Fields, key: String, captureKey: String): Expression {
+        val path = fields.at.field(key)
+        val text = fields.string(key)
+        checkDialect(text, path)
+        val field = if (fields.value.containsKey(captureKey)) captureKey else "captures"
+        val captures = fields.captures(field)
+        val regex = try {
+            Regex(text)
+        } catch (e: RegexSyntaxException) {
+            throw path.error(f"invalid pattern at ${e.offset}: ${e.detail}")
+        }
+        val id = expressions.size
+        expressions.add(regex)
+        return Expression(id, path, regex, captures)
+    }
+}

@@ -1,0 +1,137 @@
+package scoop.ui.editor.textmate
+
+import scoop.collections.*
+import scoop.test.*
+import scoop.textmate.*
+import scoop.ui.editor.*
+import scoop.window.Utf8Range
+
+private class RecordingTokenizer(val source: CodeTokenizer) : CodeTokenizer {
+    val calls = ArrayList<String>()
+    public override val initialState: CodeTokenState get() = source.initialState
+    public override fun tokenizeLine(text: String, state: CodeTokenState): CodeTokenLine {
+        calls.add(text)
+        return source.tokenizeLine(text, state)
+    }
+}
+
+private fun CodeDocument.checkFullScan(lexer: CodeTokenizer) {
+    var state = lexer.initialState
+    for (n in 0L..<lineCount) {
+        val full = lexer.tokenizeLine(read(lineRange(n)), state)
+        assertEquals(full.tokens.summary(), lineTokens(n).summary())
+        state = full.endState
+    }
+}
+
+@Test
+private class TextMateDocumentTests {
+    @Test
+    fun changingDelimitersRescansOnlyUntilStateConvergesAcrossCrLfUndoAndRedo() {
+        TextMateGrammar
+            .loadJson(sample)
+            .use { grammar ->
+                val lexer = TextMateTokenizer(grammar)
+                val cached = RecordingTokenizer(lexer)
+                val language = CodeLanguage(tokenizer = Some(cached))
+                val doc = CodeDocument(
+                    "let x /* A\r\n中🙂\r\n中 */ var\r\nlet tail\r\nvar y",
+                    Some(language)
+                )
+                CodeEditorState(doc)
+                    .use { editor ->
+                        doc.checkFullScan(lexer)
+                        assertEquals("0..3:keyword 6..10:comment", doc.lineTokens(0L).summary())
+                        assertEquals("0..7:comment", doc.lineTokens(1L).summary())
+                        assertEquals("0..6:comment 7..10:keyword", doc.lineTokens(2L).summary())
+                        cached.calls.clear()
+                        val remove = CodeEdit(Utf8Range(6L, 8L), "")
+                        assertEquals(CodeEditResult.Applied, doc.applyEdits(doc.version, [remove]))
+                        doc.checkFullScan(lexer)
+                        assertEquals("", doc.lineTokens(1L).summary())
+                        assertEquals("7..10:keyword", doc.lineTokens(2L).summary())
+                        assertEquals("let x  A|中🙂|中 */ var", cached.calls.joinToString("|"))
+                        assertEquals(CodeEditResult.Applied, editor.undo())
+                        doc.checkFullScan(lexer)
+                        assertEquals("0..7:comment", doc.lineTokens(1L).summary())
+                        assertEquals(CodeEditResult.Applied, editor.redo())
+                        doc.checkFullScan(lexer)
+                        val at = doc.lineRange(1L).start
+                        val later = doc.lineRange(4L).start
+                        doc
+                            .applyEdits(
+                                doc.version,
+                                [
+                                    CodeEdit(Utf8Range(at, at), "/*\r\n"),
+                                    CodeEdit(Utf8Range(later, later + 3L), "let")
+                                ]
+                            )
+                        doc.checkFullScan(lexer)
+                        assertEquals("0..7:comment", doc.lineTokens(2L).summary())
+                    }
+            }
+    }
+
+    @Test
+    fun changingThemesAndSharingViewsNeverInvalidatesTheDocumentCache() {
+        TextMateGrammar
+            .loadJson(sample)
+            .use { grammar ->
+                val lexer = TextMateTokenizer(grammar)
+                val cached = RecordingTokenizer(lexer)
+                val doc = CodeDocument(
+                    "/*\n中\n*/\nlet abc",
+                    Some(CodeLanguage(tokenizer = Some(cached)))
+                )
+                CodeEditorState(doc)
+                    .use { left ->
+                        left.document.lineTokens(3L)
+                        assertEquals(4L, cached.calls.size)
+                        cached.calls.clear()
+                        CodeEditorState(doc)
+                            .use { right ->
+                                right.options = CodeEditorOptions(theme = darkCodeTheme())
+                                right.document.checkFullScan(lexer)
+                                right.options = CodeEditorOptions(theme = highContrastCodeTheme())
+                                right.document.checkFullScan(lexer)
+                            }
+                        left.document.checkFullScan(lexer)
+                        assertEquals(0L, cached.calls.size)
+                        doc.applyEdits(doc.version, [CodeEdit(Utf8Range(3L, 6L), "🙂")])
+                        doc.checkFullScan(lexer)
+                        assertEquals("🙂", cached.calls.joinToString())
+                    }
+            }
+    }
+
+    @Test
+    fun failedReloadKeepsWorkingLanguageAndSuccessfulSwapDropsOldTokens() {
+        TextMateGrammar
+            .loadJson(sample)
+            .use { first ->
+                val base = scoopCodeLanguage()
+                val doc = CodeDocument("let x", Some(base.withTextMate(TextMateTokenizer(first))))
+                assertEquals("0..3:keyword", doc.lineTokens(0L).summary())
+                assertFailsWith<GrammarException> {
+                    TextMateGrammar
+                        .loadJson("""{"scopeName":"s","patterns":[{"include":"#bad"}]}""")
+                        .use { bad ->
+                            doc.language = Some(base.withTextMate(TextMateTokenizer(bad)))
+                        }
+                }
+                assertEquals("0..3:keyword", doc.lineTokens(0L).summary())
+                doc.language = Some(
+                    base.withTextMate(TextMateTokenizer(first, mapOf(("keyword", "decl"))))
+                )
+                assertEquals("0..3:decl", doc.lineTokens(0L).summary())
+                TextMateGrammar
+                    .loadJson("""{"scopeName":"s","patterns":[{"match":"x","name":"string"}]}""")
+                    .use { second ->
+                        doc.language = Some(base.withTextMate(TextMateTokenizer(second)))
+                        assertEquals("4..5:string", doc.lineTokens(0L).summary())
+                        doc.language = None
+                        assertEquals("", doc.lineTokens(0L).summary())
+                    }
+            }
+    }
+}

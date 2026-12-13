@@ -1,0 +1,198 @@
+package scoop.textmate
+
+import scoop.collections.*
+import scoop.test.*
+
+internal fun GrammarLine.expect(vararg expected: String) {
+    assertEquals(None, problem?.detail)
+    val items = tokens
+        .joinToString(" | ") { t -> f"${t.start}..${t.end} ${t.scopes.joinToString(" ")}" }
+    assertEquals(expected.joinToString(" | "), items)
+}
+
+internal fun TextMateGrammar.first(text: String): GrammarLine = tokenizeLine(text, initialState)
+
+@Test
+private class ScopeTests {
+    @Test
+    fun partiallyConsumedMatchesRestartWithoutLosingLookbehindContext() {
+        val json = """{"scopeName":"s","patterns":[
+            {"match":"ab|(?<=a)b","name":"overlap"},
+            {"match":"xa","name":"first"}
+        ]}"""
+        TextMateGrammar
+            .loadJson(json)
+            .use { g -> g.first("xab").expect("0..2 s first", "2..3 s overlap") }
+    }
+
+    @Test
+    fun explicitEndCapturesReplaceSharedCapturesWithoutContentScopes() {
+        val json = """{"scopeName":"s","patterns":[
+            {"begin":"(<)","end":"(>)","name":"tag","contentName":"inside",
+                "captures":{"1":{"name":"common"}},"endCaptures":{"1":{"name":"end"}}}
+        ]}"""
+        TextMateGrammar
+            .loadJson(json)
+            .use { g ->
+                g.first("<中>").expect("0..1 s tag common", "1..4 s tag inside", "4..5 s tag end")
+            }
+    }
+
+    @Test
+    fun compoundScopesAndNestedCapturesUseUtf8Boundaries() {
+        TextMateGrammar
+            .loadJson(
+                """{
+          "scopeName":"source.x", "patterns":[
+            {"match":"(中(🙂))(a)?","name":"meta.word text.x","captures":{
+              "2":{"name":"inner"},"0":{"name":"whole"},"1":{"name":"outer"},"3":{"name":"absent"}
+            }}
+          ]
+        }"""
+            )
+            .use { g ->
+                g
+                    .first("x中🙂!")
+                    .expect(
+                        "0..1 source.x",
+                        "1..4 source.x meta.word text.x whole outer",
+                        "4..8 source.x meta.word text.x whole outer inner",
+                        "8..9 source.x"
+                    )
+            }
+    }
+
+    @Test
+    fun delimitersContentAndSharedCapturesHaveSeparateScopes() {
+        TextMateGrammar
+            .loadJson(
+                """{
+          "scopeName":"source.x","patterns":[
+            {"begin":"(<)","end":"(>)","name":"string","contentName":"body",
+             "captures":{"1":{"name":"fallback"}},
+             "beginCaptures":{"0":{"name":"open"}},
+             "patterns":[{"match":"x","name":"inner"}]},
+            {"begin":"^(#)","end":"\\n","name":"comment","captures":{"1":{"name":"hash"}}}
+          ]
+        }"""
+            )
+            .use { g ->
+                val a = g.first("<ax")
+                a
+                    .expect(
+                        "0..1 source.x string open",
+                        "1..2 source.x string body",
+                        "2..3 source.x string body inner"
+                    )
+                val b = g.tokenizeLine("雪>!", a.endState)
+                b
+                    .expect(
+                        "0..3 source.x string body",
+                        "3..4 source.x string fallback",
+                        "4..5 source.x"
+                    )
+                val comment = g.first("#abc")
+                comment.expect("0..1 source.x comment hash", "1..4 source.x comment")
+                g.tokenizeLine("abc", comment.endState).expect("0..3 source.x")
+            }
+    }
+
+    @Test
+    fun priorityIsByOffsetThenDeclarationAndRestartsOverlappingSearches() {
+        TextMateGrammar
+            .loadJson(
+                """{
+          "scopeName":"s","patterns":[
+            {"match":"23|z","name":"late"},{"match":"12","name":"winner"},
+            {"match":"1","name":"short"},{"match":"^3","name":"wrong"},
+            {"match":"3","name":"three"},{"match":"3","name":"duplicate"},
+            {"match":"x","name":"letter"}
+          ]
+        }"""
+            )
+            .use { g ->
+                g
+                    .first("123zxxx")
+                    .expect("0..2 s winner", "2..3 s three", "3..4 s late", "4..7 s letter")
+            }
+    }
+
+    @Test
+    fun endPriorityWinsTiesUnlessTheGrammarOptsOut() {
+        for (flag in ["false", "true", "1"]) {
+            val source = """{"scopeName":"s","patterns":[{"name":"outer","begin":"a","end":"b",
+                "patterns":[{"name":"inner","match":"b"}],"applyEndPatternLast":""" +
+                flag +
+                "}]}"
+            TextMateGrammar
+                .loadJson(source)
+                .use { g ->
+                    val line = g.first("ab!")
+                    if (flag == "false")
+                        line.expect("0..2 s outer", "2..3 s")
+                    else
+                        line.expect("0..1 s outer", "1..2 s outer inner", "2..3 s outer")
+                }
+        }
+    }
+
+    @Test
+    fun recursiveCommentsCompareByTheWholeStackAndShareNoMutableState() {
+        val json = """{
+            "scopeName":"s","patterns":[{"include":"#block"},{"match":"var","name":"keyword"}],
+            "repository":{"block":{"name":"comment","begin":"/\\*","end":"\\*/","patterns":[{"include":"#block"}]}}
+        }"""
+        TextMateGrammar
+            .loadJson(json)
+            .use { g ->
+                val one = g.first("/*").endState
+                val two = g.tokenizeLine("/*", one).endState
+                assertFalse(one.same(two))
+                assertTrue(two.same(g.first("/* /*").endState))
+                val next = g.tokenizeLine("x*/y", two)
+                next.expect("0..3 s comment comment", "3..4 s comment")
+                assertTrue(next.endState.same(one))
+                g.tokenizeLine("*/var", one).expect("0..2 s comment", "2..5 s keyword")
+                val blank = g.tokenizeLine("", one)
+                blank.expect()
+                assertTrue(one.same(blank.endState))
+                assertFalse(g.initialState.same(g.first("").endState))
+                assertTrue(g.first("var").endState.same(g.first("/* */").endState))
+                TextMateGrammar
+                    .loadJson(json)
+                    .use { other ->
+                        assertFalse(one.same(other.first("/*").endState))
+                        assertFailsWith<IllegalArgumentException> { other.tokenizeLine("x", one) }
+                    }
+            }
+    }
+
+    @Test
+    fun includesUseTheirOwnRepositoryAndSelfWithCyclesAndSiblingRules() {
+        val external = """{"scopeName":"source.ext",
+            "patterns":[{"include":"#x"},{"include":"source.root"},{"match":"b","name":"other"}],
+            "repository":{"x":{"match":"x","name":"external"}}}"""
+        val root = """{"scopeName":"source.root","patterns":[
+            {"include":"#forward"},{"include":"source.ext"},{"match":"x","name":"later"},
+            {"begin":"<","end":">","name":"block","patterns":[{"include":"$self"}]}],
+            "repository":{"forward":{"patterns":[{"include":"#a"}]},"a":{"match":"a","name":"first"}}}"""
+        TextMateGrammar
+            .loadJson(root, mapOf(("source.ext", external)))
+            .use { g ->
+                g
+                    .first("axb")
+                    .expect(
+                        "0..1 source.root first",
+                        "1..2 source.root external",
+                        "2..3 source.root other"
+                    )
+                g
+                    .first("<x>")
+                    .expect(
+                        "0..1 source.root block",
+                        "1..2 source.root block external",
+                        "2..3 source.root block"
+                    )
+            }
+    }
+}

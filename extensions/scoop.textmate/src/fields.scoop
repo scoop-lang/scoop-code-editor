@@ -1,0 +1,91 @@
+package scoop.textmate
+
+import scoop.collections.*
+import scoop.comparisons.comparatorOf
+import scoop.json.*
+import scoop.text.*
+
+internal class Fields(val value: JsonValue, val at: RulePath) {
+    init {
+        if (value.kind != JsonValueKind.Object) throw at.error("expected an object")
+    }
+
+    fun check(allowed: Set<String>) {
+        for (key in value.keys()) {
+            if (key != "comment" && !allowed.contains(key))
+                throw at.field(key).error("unsupported field")
+        }
+    }
+
+    fun string(key: String): String {
+        val field = value[key] ?: throw at.field(key).error("missing field")
+        if (field.kind != JsonValueKind.String) throw at.field(key).error("expected a string")
+        return field.asString()
+    }
+
+    fun names(key: String): Array<String> {
+        if (!value.containsKey(key)) return []
+        val names = ArrayList<String>()
+        for (name in string(key).split(' ')) {
+            if (name == "") continue
+            if (!isStaticScope(name)) throw at.field(key).error("expected static scope names")
+            names.add(name)
+        }
+        if (names.size == 0L) throw at.field(key).error("empty scope name")
+        return names.toArray()
+    }
+
+    fun endLast(): Boolean {
+        val flag = value["applyEndPatternLast"] ?: return false
+        if (flag.kind == JsonValueKind.Boolean) return flag.asBoolean()
+        if (flag.kind == JsonValueKind.Number) {
+            if (flag.asNumberToken() == "1") return true
+            if (flag.asNumberToken() == "0") return false
+        }
+        throw at.field("applyEndPatternLast").error("expected a boolean or 0/1")
+    }
+
+    fun captures(key: String): Array<Capture> {
+        val map = value[key] ?: return []
+        val location = at.field(key)
+        if (map.kind != JsonValueKind.Object) throw location.error("expected a capture map")
+        val result = ArrayList<Capture>()
+        for ((index, entry) in map.members()) {
+            val path = location.field(index)
+            val number = index.toLongOrNone() ?: throw path.error("expected a capture number")
+            if (number < 0L || index != number.toString())
+                throw path.error("invalid capture number")
+            val capture = Fields(entry, path)
+            capture.check(setOf("name"))
+            val names = capture.names("name")
+            if (names.size > 0L) result.add(Capture(number, names))
+        }
+        result.sortWith(comparatorOf<Capture> { a, b -> a.number.compareTo(b.number) })
+        return result.toArray()
+    }
+}
+
+internal fun isStaticScope(name: String): Boolean {
+    if (name == "" || name.trim() != name) return false
+    for (ch in name)
+        if (ch == '$' || ch.code <= 32) return false
+    return true
+}
+
+internal fun parseSource(text: String, name: String): Fields {
+    val root = try {
+        Json.parse(text)
+    } catch (e: DecodingException) {
+        throw RulePath(name, e.path).error(e.message ?: "invalid JSON")
+    }
+    val source = Fields(root, RulePath(name, ""))
+    source
+        .check(
+            setOf(
+                "scopeName", "name", "patterns", "repository", "fileTypes", "firstLineMatch",
+                "foldingStartMarker", "foldingStopMarker", "uuid", "version",
+                "information_for_contributors", "$schema"
+            )
+        )
+    return source
+}

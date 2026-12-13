@@ -1,0 +1,73 @@
+package scoop.textmate
+
+import scoop.test.*
+
+@Test
+private class ProgressTests {
+    @Test
+    fun zeroWidthTransitionsMayProgressByChangingTheActiveRules() {
+        val json = """{"scopeName":"s","patterns":[
+          {"begin":"(?=x)","end":"(?=!)","name":"word","patterns":[{"match":"x","name":"letter"}]},
+          {"match":"!","name":"end"}
+        ]}"""
+        TextMateGrammar
+            .loadJson(json)
+            .use { g -> g.first("xy!").expect("0..1 s word letter", "1..2 s word", "2..3 s end") }
+    }
+
+    @Test
+    fun emptyMatchPreservesTheCompleteConsumedPrefix() {
+        val json = """{"scopeName":"s","patterns":[
+            {"match":"中","name":"keyword"},{"match":"(?=!)","name":"empty"}
+        ]}"""
+        TextMateGrammar
+            .loadJson(json, sourceName = "empty.json")
+            .use { g ->
+                val line = g.first("中文!z")
+                assertEquals(Some("empty.json"), line.problem?.source)
+                assertEquals(Some("patterns[1].match"), line.problem?.path)
+                assertEquals(2L, line.tokens.size)
+                assertEquals(3L, line.tokens[0L].end)
+                assertEquals(6L, line.tokens[1L].end)
+                g.tokenizeLine("中", line.endState).expect("0..3 s keyword")
+            }
+    }
+
+    @Test
+    fun zeroWidthPopAndRecursivePushCyclesDoNotLeakIntoTheNextLine() {
+        val pop = """{"scopeName":"s","patterns":[{"begin":"(?=x)","end":"(?=x)","name":"bad"}]}"""
+        val push = """{"scopeName":"s","patterns":[{"begin":"(?=x)","end":"!","name":"bad",
+            "patterns":[{"include":"$self"}]}]}"""
+        for (json in [pop, push]) {
+            TextMateGrammar
+                .loadJson(json)
+                .use { g ->
+                    val line = g.first("x")
+                    val path = if (json == pop) "patterns[0].end" else "patterns[0].begin"
+                    assertEquals(Some(path), line.problem?.path)
+                    assertEquals(0L, line.tokens.size)
+                    assertTrue(line.endState.same(g.first("").endState))
+                    g.tokenizeLine("ok", line.endState).expect("0..2 s")
+                }
+        }
+    }
+
+    @Test
+    fun virtualLineFeedCanCloseScopesWithoutChangingByteLengths() {
+        val json = """{"scopeName":"s","patterns":[
+          {"begin":"#","end":"\\n","name":"line","endCaptures":{"0":{"name":"newline"}}},
+          {"begin":"//","end":"$","name":"line"}
+        ]}"""
+        TextMateGrammar
+            .loadJson(json)
+            .use { g ->
+                val blank = g.first("")
+                blank.expect()
+                for (text in ["#🙂", "//中"]) {
+                    val line = g.first(text)
+                    line.expect("0..5 s line")
+                    assertTrue(blank.endState.same(line.endState))
+                }
+            }
+    }
+}

@@ -1,0 +1,58 @@
+package scoop.examples.textmate
+
+import scoop.textmate.TextMateGrammar
+import scoop.ui.editor.*
+import scoop.ui.editor.textmate.*
+
+// A small demonstration grammar, not a complete definition of Scoop.
+private val syntax = """{
+  "scopeName": "source.sample",
+  "patterns": [
+    { "include": "#block" },
+    { "match": "//.*", "name": "comment.line" },
+    { "begin": "\"", "end": "\"", "name": "string.quoted",
+      "patterns": [{ "match": "\\\\.", "name": "constant.character.escape" }] },
+    { "match": "\\b(fun|val|var|return)\\b", "name": "keyword.declaration" },
+    { "match": "\\b(String|Int)\\b", "name": "storage.type" },
+    { "match": "\\b\\d+\\b", "name": "constant.numeric" }
+  ],
+  "repository": {
+    "block": { "begin": "/\\*", "end": "\\*/", "name": "comment.block",
+               "patterns": [{ "include": "#block" }] }
+  }
+}"""
+
+private val sample = """// 左右两栏共享文档，可以在任意一侧编辑。
+/* 删除本行开头的斜杠，再试试撤销。
+val title = "海面上的月亮 🌙"
+val count = 42 /* 嵌套注释 */
+*/
+
+fun greet(name: String): String {
+    val message = "你好，" + name
+    return message
+}
+
+fun main() {
+    println(greet("TextMate"))
+}"""
+
+internal class SplitSession : Closeable {
+    private val grammar = TextMateGrammar.loadJson(syntax)
+    private val language = scoopCodeLanguage().withTextMate(TextMateTokenizer(grammar))
+    private val document = CodeDocument(sample, Some(language))
+    val left = CodeEditorState(document)
+    val right = CodeEditorState(document)
+
+    init {
+        left.options = CodeEditorOptions(theme = lightCodeTheme(), softWrap = true)
+        right.options = CodeEditorOptions(theme = darkCodeTheme(), softWrap = true)
+    }
+
+    public override fun close() {
+        left.close()
+        right.close()
+        document.language = None
+        grammar.close()
+    }
+}

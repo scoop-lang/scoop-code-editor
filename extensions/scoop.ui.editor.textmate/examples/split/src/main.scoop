@@ -1,0 +1,58 @@
+package scoop.examples.textmate
+
+import scoop.ui.*
+import scoop.ui.component.*
+import scoop.ui.editor.codeEditor
+import scoop.ui.style.ThemeMode
+import scoop.ui.style.ThemeSource
+import scoop.ui.style.shadcn.shadcnTheme
+import scoop.window.*
+
+private class SplitView(session: SplitSession, scope: ComponentScope) : Component(scope) {
+    private val light = codeEditor(session.left)
+    private val dark = codeEditor(session.right)
+
+    public override fun render(): View {
+        val left = light
+        val right = dark
+        return row {
+            alignment = CrossAlignment.Stretch
+            item(left) {
+                basis = FlexBasis.Fixed(0.0)
+                grow = 1.0
+            }
+            item(right) {
+                basis = FlexBasis.Fixed(0.0)
+                grow = 1.0
+            }
+        }
+    }
+}
+
+fun main() {
+    context(ThemeSource(shadcnTheme(ThemeMode.Dark))) {
+        SplitSession()
+            .use { session ->
+                UiHost(onRootError = { _, error -> throw error }) { host, app, event ->
+                    when (event) {
+                        case Resumed -> {
+                            val window = app
+                                .createWindow(
+                                    windowAttributes {
+                                        title = "TextMate · 浅色与深色"
+                                        size = LogicalSize(1060.0, 560.0)
+                                    }
+                                )
+                            host.attach(window, { scope -> SplitView(session, scope) })
+                            window.requestFocus()
+                            app.proxy().post { _ -> session.left.requestFocus() }
+                        }
+
+                        case Window(_, WindowEvent.CloseRequested) -> app.requestExit()
+                        else -> {}
+                    }
+                }
+                    .use { host -> Application().run(host) }
+            }
+    }
+}
