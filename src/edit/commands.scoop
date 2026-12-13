@@ -3,24 +3,44 @@ package scoop.ui.editor
 import scoop.graphics.text.TextPosition
 import scoop.window.Utf8Range
 
+// Reuse a line's segmentation across all sorted selections in one command.
+private class GraphemeSpans(private val doc: CodeDocument) {
+    private var line = -1L
+    private var boundaries: Array<Long> = []
+
+    fun at(offset: Long, forward: Boolean): Utf8Range {
+        val pos = doc.positionAt(offset)
+        val range = doc.lineRange(pos.line)
+        if (offset > range.end || forward && offset == range.end)
+            return Utf8Range(range.end, doc.lineRange(pos.line, true).end)
+        if (!forward && offset == range.start) {
+            val start = if (pos.line == 0L) 0L else doc.lineRange(pos.line - 1L).end
+            return Utf8Range(start, offset)
+        }
+        if (line != pos.line) {
+            line = pos.line
+            boundaries = graphemeOffsets(doc.read(range))
+        }
+        // Inside a cluster both directions select the whole cluster.
+        var low = 1L
+        var high = boundaries.size - 1L
+        while (low < high) {
+            val mid = low + (high - low) / 2L
+            val current = range.start + boundaries[mid]
+            if (current < offset || forward && current == offset) low = mid + 1L else high = mid
+        }
+        return Utf8Range(range.start + boundaries[low - 1L], range.start + boundaries[low])
+    }
+
+    fun covering(range: Utf8Range): Utf8Range = Utf8Range(
+        at(range.start, true).start,
+        at(range.end, false).end
+    )
+}
+
 internal fun adjacentGrapheme(doc: CodeDocument, offset: Long, forward: Boolean): Long {
-    val pos = doc.positionAt(offset)
-    val range = doc.lineRange(pos.line)
-    if (forward && offset >= range.end) return doc.lineRange(pos.line, true).end
-    if (!forward && offset > range.end) return range.end
-    if (!forward && offset == range.start) {
-        if (pos.line == 0L) return 0L
-        return doc.lineRange(pos.line - 1L).end
-    }
-    val boundaries = graphemeOffsets(doc.read(range))
-    var previous = range.start
-    for (boundary in boundaries) {
-        val current = range.start + boundary
-        if (forward && current > offset) return current
-        if (!forward && current >= offset) return previous
-        previous = current
-    }
-    return range.end
+    val span = GraphemeSpans(doc).at(offset, forward)
+    return if (forward) span.end else span.start
 }
 
 public fun CodeEditorState.moveHorizontal(forward: Boolean, extend: Boolean = false) {
@@ -101,17 +121,19 @@ public fun CodeEditorState.insertNewline(): CodeEditResult {
 
 public fun CodeEditorState.deleteGrapheme(forward: Boolean): CodeEditResult {
     val edits = ArrayList<CodeEdit>()
+    val spans = GraphemeSpans(document)
     for (s in selections.values) {
-        var r = s.range
-        if (r.start == r.end) {
-            val offset = if (forward)
-                adjacentGrapheme(document, r.start, true)
-            else
-                backspaceStart(r.start)
-            r = if (forward)
-                Utf8Range(r.start, offset)
-            else
-                generatedDeletion(r.start) ?: Utf8Range(offset, r.start)
+        val selected = s.range
+        var r = if (selected.start < selected.end)
+            spans.covering(selected)
+        else
+            spans.at(selected.start, forward)
+        if (!forward && selected.start == selected.end && r.end == selected.start) {
+            val pair = generatedDeletion(selected.start)
+            r = when (pair) {
+                case Some(val whole) -> spans.covering(whole)
+                case None -> Utf8Range(backspaceStart(r), r.end)
+            }
         }
         if (r.start == r.end) continue
         // A backspace can extend left across several earlier selections.

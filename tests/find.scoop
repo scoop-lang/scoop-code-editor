@@ -7,6 +7,61 @@ import scoop.window.Utf8Range
 @Test
 private class AdvancedFindTests {
     @Test
+    fun repeatedReplaceActionsAdvanceAndAnUnmatchedSelectionOnlyNavigates() {
+        val doc = CodeDocument("a a a")
+        val e = CodeEditorState(doc)
+        val f = e.find
+        f.query = "a"
+        f.replacement = "x"
+        assertEquals(CodeEditResult.Unchanged, f.replaceCurrent())
+        assertTrue(e.runAction("find.replace"))
+        assertEquals(0L, doc.version)
+        assertEquals(Utf8Range(0L, 1L), e.selections.primary.range)
+        assertTrue(e.runAction("find.replace"))
+        assertTrue(e.runAction("find.replace"))
+        assertEquals("x x a", doc.read(doc.lineRange(0L)))
+        assertEquals(Utf8Range(4L, 5L), e.selections.primary.range)
+        assertTrue(e.runAction("find.replace"))
+        assertEquals("x x x", doc.read(doc.lineRange(0L)))
+        assertFalse(e.canRunAction("find.replace"))
+        e.undo()
+        assertEquals("x x a", doc.read(doc.lineRange(0L)))
+        e.readOnly = true
+        assertFalse(e.runAction("find.replace"))
+    }
+
+    @Test
+    fun replacementSkipsInsertedMatchesAndWrapsPastZeroWidthHits() {
+        val doc = CodeDocument("a a")
+        val e = CodeEditorState(doc)
+        val f = e.find
+        f.query = "a"
+        f.replacement = "aa"
+        f.next()
+        e.runAction("find.replace")
+        assertEquals("aa a", doc.read(doc.lineRange(0L)))
+        assertEquals(Utf8Range(3L, 4L), e.selections.primary.range)
+        e.runAction("find.replace")
+        assertEquals(Utf8Range(0L, 1L), e.selections.primary.range)
+        f.replacement = ""
+        e.runAction("find.replace")
+        assertEquals("a aa", doc.read(doc.lineRange(0L)))
+        assertEquals(Utf8Range(0L, 1L), e.selections.primary.range)
+        f.options = CodeFindOptions(regex = true)
+        f.query = "(?=a)"
+        f.replacement = "中"
+        e.setSelections([CodeSelection.caret(0L)])
+        e.runAction("find.replace")
+        assertEquals("中a aa", doc.read(doc.lineRange(0L)))
+        assertEquals(CodeSelection.caret(5L), e.selections.primary)
+        f.replacement = ""
+        e.runAction("find.replace")
+        assertEquals(CodeSelection.caret(6L), e.selections.primary)
+        e.runAction("find.replace")
+        assertEquals(CodeSelection.caret(3L), e.selections.primary)
+    }
+
+    @Test
     fun earlierListenersCanReadTheNewSearchScopeEvenAfterTheDocumentShrinks() {
         val doc = CodeDocument("prefix cat")
         val e = CodeEditorState(doc)

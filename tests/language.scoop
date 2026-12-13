@@ -8,6 +8,67 @@ private fun CodeDocument.source(): String = read(Utf8Range(0L, byteLength))
 @Test
 private class CodeLanguageTests {
     @Test
+    fun redoRestoresGeneratedClosersForSingleAndGroupedTyping() {
+        val doc = CodeDocument("", Some(scoopCodeLanguage()))
+        val e = CodeEditorState(doc)
+        e.typeText("(")
+        e.undo()
+        e.redo()
+        assertEquals(CodeEditResult.Unchanged, e.typeText(")"))
+        assertEquals("()", doc.source())
+        assertEquals(2L, e.selections.primary.cursor.byteOffset)
+        e.undo()
+        e.redo()
+        assertEquals(CodeEditResult.Applied, e.deleteGrapheme(false))
+        assertEquals("", doc.source())
+
+        e.typeText("中")
+        e.typeText("{")
+        e.undo()
+        assertEquals("", doc.source())
+        e.redo()
+        assertEquals(CodeEditResult.Unchanged, e.typeText("}"))
+        assertEquals("中{}", doc.source())
+    }
+
+    @Test
+    fun redoTracksOnlyThePairsGeneratedByThisViewUnderTheSameLanguage() {
+        val lang = scoopCodeLanguage()
+        val doc = CodeDocument("a\nb", Some(lang))
+        val e = CodeEditorState(doc)
+        val other = CodeEditorState(doc)
+        e.setSelections([CodeSelection.caret(1L), CodeSelection.caret(3L)], 1L)
+        e.typeText("[")
+        e.undo()
+        e.redo()
+        assertEquals(CodeEditResult.Unchanged, e.typeText("]"))
+        assertEquals("a[]\nb[]", doc.source())
+        e.undo()
+        other.redo()
+        other.typeText("]")
+        assertEquals("a[]]\nb[]]", doc.source())
+        other.undo()
+        other.undo()
+        doc.language = None
+        doc.language = Some(lang)
+        e.redo()
+        e.typeText("]")
+        assertEquals("a[]]\nb[]]", doc.source())
+    }
+
+    @Test
+    fun redoOfLiteralPairsDoesNotEnableOvertyping() {
+        val doc = CodeDocument("", Some(scoopCodeLanguage()))
+        val e = CodeEditorState(doc)
+        e.pasteContent(CodeClipboardContent(["()"]))
+        e.undo()
+        e.redo()
+        e.setSelections([CodeSelection.caret(1L)])
+        assertEquals(CodeEditResult.Applied, e.typeText(")"))
+        assertEquals("())", doc.source())
+    }
+
+    @Test
     fun enterRulesCannotEditTheDocumentBetweenCursors() {
         val doc = CodeDocument("abc\ndef")
         val e = CodeEditorState(doc)

@@ -78,7 +78,7 @@ internal fun CodeEditorState.installViewActions() {
         e.scrollStep(true, true)
     }
     addAction("navigation.center", "Center cursor in viewport", enabled = ready) { e ->
-        e.revealRange(e.selections.primary.range, true)
+        e.revealCursor(true)
     }
     addAction(
         "navigation.goToLine",

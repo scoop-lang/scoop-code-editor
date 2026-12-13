@@ -129,7 +129,10 @@ internal fun CodeEditorState.installFindActions() {
         e.find.previous(true)
     }
     addAction("find.replace", "Replace current match", enabled = canReplace) { e ->
-        e.find.replaceCurrent()
+        val search = e.find
+        val result = search.replaceCurrent()
+        // An unmatched selection only navigates. A replacement leaves the caret at its end.
+        if (result == CodeEditResult.Applied || result == CodeEditResult.Unchanged) search.next()
     }
     addAction("find.replaceAll", "Replace all", enabled = canReplace) { e -> e.find.replaceAll() }
     addAction("find.selectAll", "Select all matches", enabled = hasMatches) { e ->

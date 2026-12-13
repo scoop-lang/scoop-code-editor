@@ -131,7 +131,7 @@ internal fun EditorInk.columnStep(direction: TextMovement) {
     } else
         c.cursor = destination(c.cursor, direction, Some(c.x), frame)
     selectColumn(c, frame)
-    editor.revealRange(editor.selections.primary.range)
+    editor.revealCursor()
 }
 
 internal fun EditorInk.addVertical(below: Boolean) {
@@ -147,7 +147,7 @@ internal fun EditorInk.addVertical(below: Boolean) {
         out.add(CodeSelection(a, b))
     }
     editor.setSelections(out, old.values.size + old.primaryIndex)
-    editor.revealRange(editor.selections.primary.range)
+    editor.revealCursor()
 }
 
 public fun CodeEditorState.addCursorsAtLineEnds() {
@@ -184,5 +184,5 @@ public fun CodeEditorState.expandLineSelection() {
             CodeSelection.offsets(a, b)
     }
     setSelections(lines, before.primaryIndex)
-    revealRange(selections.primary.range)
+    revealCursor()
 }

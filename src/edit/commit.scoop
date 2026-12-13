@@ -42,7 +42,7 @@ internal fun CodeDocument.transact(
         if (plan.mapping.changes.size == 0L) {
             when (owner) {
                 case Some(val state) -> {
-                    state.installInputPairs(input, plan.mapping)
+                    state.installInputPairs(input)
                     if (state.install(after!!)) {
                         history.boundary = true;
                         state.selectionEvents.emit(state.selections)
@@ -53,8 +53,10 @@ internal fun CodeDocument.transact(
             }
             return CodeEditResult.Unchanged
         }
-        history.record(HistoryItem(plan.mapping.changes, owner?.identity, before, after, kind))
-        commitPlan(plan, kind, owner, after, input)
+        val pairs = insertedPairs(input, plan.mapping)
+        history
+            .record(HistoryItem(plan.mapping.changes, owner?.identity, before, after, kind, pairs))
+        commitPlan(plan, kind, owner, after, input, pairs)
         return CodeEditResult.Applied
     } finally {
         busy = false
@@ -76,7 +78,18 @@ internal fun CodeDocument.replay(state: CodeEditorState, redo: Boolean): CodeEdi
         from.removeAt(from.size - 1L)
         to.add(entry)
         history.boundary = true
-        commitPlan(plan, if (redo) CodeEditKind.Redo else CodeEditKind.Undo, Some(state), restore)
+        val pairs = when (entry.owner) {
+            case Some(val origin) ->
+                if (redo && origin === state.identity) entry.insertedPairs else None
+            case None -> None
+        }
+        commitPlan(
+            plan,
+            if (redo) CodeEditKind.Redo else CodeEditKind.Undo,
+            Some(state),
+            restore,
+            pairs = pairs
+        )
         return CodeEditResult.Applied
     } finally {
         busy = false
@@ -88,7 +101,8 @@ private fun CodeDocument.commitPlan(
     kind: CodeEditKind,
     owner: CodeEditorState?,
     explicit: CodeSelections?,
-    input: Array<InputReplacement>? = None
+    input: Array<InputReplacement>? = None,
+    pairs: Array<InsertedPair>? = None
 ) {
     val oldVersion = version
     val changed = ArrayList<CodeEditorState>()
@@ -110,7 +124,7 @@ private fun CodeDocument.commitPlan(
             case Some(val active) -> active === view;
             case None -> false
         }
-        if (matching) view.installInputPairs(input, plan.mapping)
+        if (matching) view.installInputPairs(input, pairs)
         val requested = if (matching) explicit else None
         val next = requested ?:
             normalizedSelections(plan.root, plan.mapping.mapSelections(view.selections))!!

@@ -250,25 +250,19 @@ public class CodeFolding internal constructor(private val editor: CodeEditorStat
     ) ||
         (b.first < a.first && a.first <= b.last && b.last < a.last)
 
-    private fun removeCrossing(items: ArrayList<FoldAnchor>, range: CodeFoldRange) {
+    private fun removeConflicts(items: ArrayList<FoldAnchor>, range: CodeFoldRange) {
         var i = items.size
         while (i > 0L) {
-            i -= 1L;
-            if (crossing(items[i].lines(doc), range)) items.removeAt(i)
+            i -= 1L
+            val old = items[i].lines(doc)
+            if (old.first == range.first || crossing(old, range)) items.removeAt(i)
         }
     }
     public fun addManual(r: CodeFoldRange, collapsed: Boolean = true) {
         val f = doc.foldAnchor(r)
-        removeCrossing(manual, r)
-        removeCrossing(closedRanges, r)
-        var present = false
-        for (old in manual)
-            if (old.lines(doc).first == r.first) {
-                old.end = f.end;
-                present = true;
-                break
-            }
-        if (!present) manual.add(f)
+        removeConflicts(manual, r)
+        removeConflicts(closedRanges, r)
+        manual.add(f)
         if (collapsed && collapse(r)) finishCollapse() else invalidate()
     }
     public fun removeManual(line: Long): Boolean {

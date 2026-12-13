@@ -79,7 +79,7 @@ class SplitEditor(scope: ComponentScope): Component(scope) {
 
 动作是可命名的用户操作。`state.addAction(id, label, shortcut, enabled, run)` 返回可关闭的登记，快捷键可省略。`enabled` 读取当前视图的焦点、选区和只读状态。快捷键沿已有焦点和 `ShortcutScope` 路由，菜单或宿主按同一 id 触发相同的 `run`，执行前再判断可用性。同一视图中的动作 id 唯一。纯导航动作只改视图，文本动作准备 `CodeEdit` 后提交。多行缩进先对逻辑行去重，多光标删除先归并相交的删除范围。[Scoop 快捷键与输入](https://github.com/scoop-lang/scoop/blob/main/docs/specs/SCOOP-WINDOW-SPEC.md) · [Monaco 复制行的命令组](https://github.com/microsoft/vscode/blob/c132f72ae9f5ff80093e7d722c36f03755865b20/src/vs/editor/contrib/linesOperations/browser/linesOperations.ts#L63)
 
-一次命令中的批量替换默认形成一个撤销项。连续键入或同方向删除，仅在同一视图、选区连续且编辑种类一致时合并。移动选区、切换焦点、粘贴、组合输入提交和独立动作均划分历史边界。每条记录保存正向与反向编辑，以及交互命令的前后选区。任一可写视图调用 `undo()` 都撤销文档最近一项。执行撤销的视图恢复记录的前选区，重做恢复后选区，其他视图按相应变更映射。纯文档修改没有交互选区时，各视图都按映射更新。焦点留在执行动作的视图。
+一次命令中的批量替换默认形成一个撤销项。连续键入或同方向删除，仅在同一视图、选区连续且编辑种类一致时合并。移动选区、切换焦点、粘贴、组合输入提交和独立动作均划分历史边界。每条记录保存正向与反向编辑，以及交互命令的前后选区。自动配对的历史还记录本次生成的闭合符位置。重做时按原视图和语言配置恢复标记，不从恢复后的正文猜测哪些符号自动生成。任一可写视图调用 `undo()` 都撤销文档最近一项。执行撤销的视图恢复记录的前选区，重做恢复后选区，其他视图按相应变更映射。纯文档修改没有交互选区时，各视图都按映射更新。焦点留在执行动作的视图。
 
 反向编辑中的范围以修改后的正文为准。如果相邻删除在逆向时落到同一个位置，按原文顺序拼回所删字节并归为一次替换。例如从 `ab` 分别删掉 `[0, 1)` 和 `[1, 2)`，撤销时在偏移 0 插入 `ab`。正向命令仍能分别查询两项的结果范围。
 
@@ -93,6 +93,8 @@ class SplitEditor(scope: ComponentScope): Component(scope) {
 | 排版 | 只取视口及邻近逻辑行，按源码、Tab、折叠占位和行内提示建立显示投影。对含样式的行按词法 token、范围字体及提示字体构造 `StyledText`。关闭折行时用 `layoutUnwrapped()` 并允许水平滚动，开启时按正文宽度排版。一个逻辑行内的字形、连字、字体回退和双向文字由同一 `TextLayout` 处理 |
 | 命中与导航 | 点击从 `TextLayout.hitTest` 映射回文档。caret 和选区调用同一布局的 `caret`、`selection`，保留双向文本产生的多个矩形。上下移动保留偏好 x，遇到折行或下一逻辑行时在实际排版中定位 |
 | 绘制与发布 | 行号栏用首个视觉片段显示逻辑行号。正文区域依次呈现范围背景、选择、文字、下划线和光标，行间子 View 参与正常布局。只有与当前文档及视图设置匹配的 Accepted 帧向输入法和外部查询提供屏幕几何 |
+
+按页移动从光标矩形的中点出发，按实际排版高度跨越可见逻辑行，计入行前和行后控件，在目标行内用首选横坐标和剩余高度命中。显露请求携带活动端的字节偏移和视觉偏向，编辑时只映射偏移。
 
 Tab 默认每 4 个逻辑列设一个制表位，从逻辑行首计算，软换行沿用同一计数。含 Tab 的行在显示投影中展开为空格，保存原 Tab 两端与显示区间的对应。普通字素按簇内最大的 `unicodeScalarWidth` 计列，至少一列。实际像素仍由文字排版决定。点在展开区内取较近的端点，复制、删除和撤销操作原始 `\t`。所需的字素分段与字符宽度已有库入口。[Unicode 查询](https://github.com/scoop-lang/scoop/blob/main/sysroot/src/scoop.charset/src/unicode.scoop) · [TextLayout 几何](https://github.com/scoop-lang/scoop/blob/main/sysroot/src/scoop.graphics.text/src/layout.scoop)
 

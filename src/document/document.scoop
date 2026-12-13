@@ -74,9 +74,11 @@ public class CodeSnapshot internal constructor(
 }
 
 public class CodeDocument public constructor(text: String = "", language: CodeLanguage? = None) {
+    internal var languageRevision = 0L
     public var language: CodeLanguage? = language
         set(value) {
             field = value
+            languageRevision += 1L
             tokenCache.clear()
             for (view in views) {
                 view.occurrences = None

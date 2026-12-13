@@ -86,11 +86,11 @@ private fun EditorInk.moveInLayout(
             val b = layout.moveWord(pos.byteOffset, forward)
             if (b != pos.byteOffset) return@withLine row.source(TextPosition(b))
         } else if (move == TextMovement.PageUp || move == TextMovement.PageDown) {
-            val dy = if (move == TextMovement.PageUp) -frame.size.height else frame.size.height
-            val targetY = layoutEngine.lineAtPage(logical.line, dy)
-            return@withLine withLine(targetY, frame) { next ->
-                next.source(next.ink.layout.hitTest(Point(preferred ?: 0.0, 0.0)))
-            }
+            val caret = layout.caret(pos) ?: return@withLine cursor
+            return@withLine layoutEngine
+                .pageDestination(
+                    frame, row, caret, preferred ?: caret.x, move == TextMovement.PageDown
+                )
         } else {
             val next = layout.moveCaret(pos, action, preferred)
             if (words !=
@@ -181,7 +181,7 @@ internal fun EditorInk.move(motion: TextMovement, extend: Boolean) {
         else if (preferredX.size == old.values.size && preferredX[i] != None)
             preferredX[i]
         else
-            Some((frame.displayCaret(s.cursor)?.x ?: frame.gutter) - frame.gutter + frame.origin.x)
+            Some(columnX(s.cursor, frame))
         val target = if (!extend &&
             s.range.start <
             s.range.end &&

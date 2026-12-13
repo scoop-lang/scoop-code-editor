@@ -49,10 +49,37 @@ private fun CodeEditorState.applyInput(
         )
 }
 
-internal fun CodeEditorState.installInputPairs(input: Array<InputReplacement>?, map: CodeEditMap) {
-    val parts = input ?: return
+// History retains only the insertions from this command, never the live, moving markers.
+internal struct InsertedPair(val pair: CodePair, val start: Long, val languageRevision: Long)
+
+internal fun CodeDocument.insertedPairs(
+    input: Array<InputReplacement>?,
+    map: CodeEditMap
+): Array<InsertedPair>? {
+    val parts = input ?: return None
+    val added = ArrayList<InsertedPair>()
     for (i in 0L..<parts.size) {
-        val part = parts[i]
+        val pair = parts[i].generated ?: continue
+        added.add(InsertedPair(pair, map.insertedRange(i).start, languageRevision))
+    }
+    return if (added.size == 0L) None else Some(added.toArray())
+}
+
+internal fun CodeEditorState.installInputPairs(
+    input: Array<InputReplacement>?,
+    added: Array<InsertedPair>? = None
+) {
+    when (added) {
+        case Some(val entries) ->
+            for (entry in entries) {
+                if (entry.languageRevision != document.languageRevision) continue
+                val at = entry.start
+                generatedPairs.add(GeneratedPair(entry.pair, at, at + entry.pair.open.byteLength))
+            }
+        case None -> {}
+    }
+    val parts = input ?: return
+    for (part in parts) {
         when (part.consumed) {
             case Some(val old) -> {
                 for (j in 0L..<generatedPairs.size)
@@ -60,14 +87,6 @@ internal fun CodeEditorState.installInputPairs(input: Array<InputReplacement>?, 
                         generatedPairs.removeAt(j);
                         break
                     }
-            }
-
-            case None -> {}
-        }
-        when (part.generated) {
-            case Some(val p) -> {
-                val r = map.insertedRange(i)
-                generatedPairs.add(GeneratedPair(p, r.start, r.end - p.close.byteLength))
             }
 
             case None -> {}

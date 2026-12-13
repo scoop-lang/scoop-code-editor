@@ -6,6 +6,47 @@ import scoop.window.Utf8Range
 @Test
 private class EditorCommandTests {
     @Test
+    fun deleteFromInsideAGraphemeOrCrlfRemovesTheWholeUnitInEitherDirection() {
+        for (cluster in ["\r\n", "e\u{301}", "👩‍💻", "🇨🇳", " \u{301}"]) {
+            val source = "a" + cluster + "b"
+            val doc = CodeDocument(source)
+            val e = CodeEditorState(doc)
+            var at = 1L
+            for (ch in cluster) {
+                at += scalarBytes(ch)
+                if (at == 1L + cluster.byteLength) break
+                for (forward in [false, true]) {
+                    e.setSelections([CodeSelection.caret(at)])
+                    assertEquals(CodeEditResult.Applied, e.deleteGrapheme(forward))
+                    assertEquals("ab", doc.read(Utf8Range(0L, doc.byteLength)))
+                    assertEquals(CodeSelection.caret(1L), e.selections.primary)
+                    e.undo()
+                    assertEquals(source, doc.read(Utf8Range(0L, doc.byteLength)))
+                    assertEquals(at, e.selections.primary.cursor.byteOffset)
+                }
+            }
+            e.close()
+        }
+    }
+
+    @Test
+    fun graphemeDeletionExpandsPartialSelectionsButExplicitEditsKeepByteRanges() {
+        val doc = CodeDocument("e\u{301}\r\nx")
+        val e = CodeEditorState(doc)
+        e.setSelections([CodeSelection.offsets(4L, 1L)])
+        e.deleteGrapheme(false)
+        assertEquals("x", doc.read(Utf8Range(0L, doc.byteLength)))
+        e.undo()
+        e.setSelections([CodeSelection.caret(1L), CodeSelection.caret(3L)])
+        e.deleteGrapheme(false)
+        assertEquals("\r\nx", doc.read(Utf8Range(0L, doc.byteLength)))
+        assertEquals(1L, e.selections.values.size)
+        e.undo()
+        doc.applyEdits(doc.version, [CodeEdit(Utf8Range(1L, 4L), "")])
+        assertEquals("e\nx", doc.read(Utf8Range(0L, doc.byteLength)))
+    }
+
+    @Test
     fun indentationBackspaceMergesEveryOverlappingDeletion() {
         val doc = CodeDocument("    X")
         val e = CodeEditorState(doc)

@@ -143,12 +143,12 @@ public fun CodeEditorState.convertLineEndings(ending: CodeLineEnding): CodeEditR
     return executeEdits(document.version, edits)
 }
 
-internal fun CodeEditorState.backspaceStart(offset: Long): Long {
+internal fun CodeEditorState.backspaceStart(unit: Utf8Range): Long {
     val doc = document
-    val line = doc.positionAt(offset).line
-    val r = doc.indentRange(line)
-    if (offset <= r.start || offset > r.end || treeByte(doc.root, offset - 1L).toInt() != 32)
-        return adjacentGrapheme(doc, offset, false)
+    val offset = unit.end
+    if (offset == 0L || treeByte(doc.root, offset - 1L).toInt() != 32) return unit.start
+    val r = doc.indentRange(doc.positionAt(offset).line)
+    if (offset <= r.start || offset > r.end) return unit.start
     val column = indentColumns(doc.read(Utf8Range(r.start, offset)), options.tabSize)
     val count = (column - 1L) % options.indentSize + 1L
     var begin = offset

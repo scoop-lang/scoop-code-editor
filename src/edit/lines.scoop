@@ -9,18 +9,24 @@ public enum CodeLineCommand {
 
 internal class SelectedLines(val first: Long, var last: Long, val from: Long, var through: Long)
 
-internal fun CodeEditorState.selectedLines(joinNext: Boolean = false): Array<SelectedLines> {
+internal fun CodeEditorState.selectedLines(command: CodeLineCommand? = None): Array<SelectedLines> {
     val blocks = ArrayList<SelectedLines>()
+    val above = command == Some(CodeLineCommand.InsertAbove)
+    val below = command == Some(CodeLineCommand.InsertBelow)
+    val joinNext = command == Some(CodeLineCommand.Join)
+    val gap = if (joinNext || above || below) 0L else 1L
     for (i in 0L..<selections.values.size) {
         val r = selections.values[i].range
-        val first = document.positionAt(r.start).line
+        var first = document.positionAt(r.start).line
         val end = document.positionAt(r.end)
         var last = if (r.end > r.start && end.line > first && end.column == 0L)
             end.line - 1L
         else
             end.line
+        if (above) last = first
+        if (below) first = last
         if (joinNext && first == last && last + 1L < document.lineCount) last += 1L
-        if (blocks.size > 0L && first <= blocks[blocks.size - 1L].last + if (joinNext) 0L else 1L) {
+        if (blocks.size > 0L && first <= blocks[blocks.size - 1L].last + gap) {
             val previous = blocks[blocks.size - 1L]
             if (last > previous.last) previous.last = last
             previous.through = i
@@ -130,7 +136,7 @@ private fun CodeEditorState.joinLines(): CodeEditResult {
         val last = treeByte(document.root, r.end - 1L).toInt()
         return last != 32 && last != 9
     }
-    for (block in selectedLines(true)) {
+    for (block in selectedLines(Some(CodeLineCommand.Join))) {
         var needsSpace = endsInWord(document.lineRange(block.first))
         for (line in block.first..<block.last) {
             val current = document.lineRange(line)
@@ -157,7 +163,7 @@ public fun CodeEditorState.editLines(cmd: CodeLineCommand): CodeEditResult {
     val before = selections
     val targets = MutableArray<LineSelectionTarget?>(before.values.size) { _ -> None }
     val edits = ArrayList<CodeEdit>()
-    for (block in selectedLines()) {
+    for (block in selectedLines(Some(cmd))) {
         val replacement = document.lineReplacement(block, cmd) ?: continue
         val start = document.lineRange(block.first).start
         val end = document.lineRange(block.last).end

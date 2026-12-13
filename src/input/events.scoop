@@ -72,7 +72,7 @@ internal fun EditorInk.native(event: TextInputEvent) {
                     preferredX = []
                     caretVisible = true
                     blinkReset()
-                    if (!input.composing) editor.revealRange(editor.selections.primary.range)
+                    if (!input.composing) editor.revealCursor()
                     scope.requestLayout()
                 }
 

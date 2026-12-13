@@ -2,14 +2,18 @@ package scoop.ui.editor
 
 import scoop.window.Utf8Range
 
-internal fun Array<SearchHit>.indexOfMatch(selection: Utf8Range): Long {
+private fun Array<SearchHit>.firstStartingAtOrAfter(offset: Long): Long {
     var low = 0L
     var high = size
     while (low < high) {
         val m = low + (high - low) / 2L
-        if (this[m].range.start < selection.start) low = m + 1L else high = m
+        if (this[m].range.start < offset) low = m + 1L else high = m
     }
-    var i = low
+    return low
+}
+
+internal fun Array<SearchHit>.indexOfMatch(selection: Utf8Range): Long {
+    var i = firstStartingAtOrAfter(selection.start)
     while (i < size && this[i].range.start == selection.start) {
         if (this[i].range == selection) return i
         i += 1L
@@ -30,13 +34,12 @@ internal fun CodeEditorState.visitMatch(
     val current = hits.indexOfMatch(old.primary.range)
     var index = current + step
     if (current < 0L) {
-        index = if (backward) hits.size - 1L else 0L
         if (backward) {
+            index = hits.size - 1L
             while (index >= 0L && hits[index].range.end > old.primary.range.start)
                 index -= 1L
         } else {
-            while (index < hits.size && hits[index].range.start < old.primary.range.end)
-                index += 1L
+            index = hits.firstStartingAtOrAfter(old.primary.range.end)
         }
     }
     val values = ArrayList<CodeSelection>()

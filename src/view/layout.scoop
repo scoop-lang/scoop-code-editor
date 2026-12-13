@@ -27,6 +27,10 @@ private struct ViewportCaret(
 
 private struct ViewportRows(val scroll: ScrollLayout, val first: Long, val end: Long)
 
+private enum PageStep {
+    Hit(TextPosition), Continue(Double)
+}
+
 private fun firstLayoutRow(index: ItemExtentIndex, y: Double): Long {
     val row = index.indexAt(if (y > 0.0) y else 0.0)
     return if (row > 0L) row - 1L else 0L
@@ -77,10 +81,47 @@ internal class CodeLayout(val ink: EditorInk) {
     private var cache = ArrayList<ShapedLine>()
     private var gutterStyle: TextStyle = textStyle()
 
-    internal fun lineAtPage(line: Long, dy: Double): Long {
-        val y = index.prefix(projection.index(line)) + dy
-        val next = index.indexAt(if (y < 0.0) 0.0 else y)
-        return projection.line(if (next < index.count) next else index.count - 1L)
+    internal fun pageDestination(
+        frame: EditorFrame,
+        from: ScreenRow,
+        caret: Rect,
+        x: Double,
+        down: Boolean
+    ): TextPosition {
+        val folds = frame.folds
+        // Walk only the rows in this page. Offscreen wrapped paragraphs may have estimated heights.
+        fun visit(row: ScreenRow, visual: Long, distance: Double): PageStep {
+            var y = distance
+            val before = previousBefore[row.line] ?: 0.0
+            val after = (previousZones[row.line] ?: 0.0) - before
+            if (row.line != from.line) {
+                if (down) y -= before else y += row.height + after
+            }
+            if (down && y >= row.height && visual + 1L < folds.count) {
+                return PageStep.Continue(y - row.height - after)
+            }
+            if (!down && y < 0.0 && visual > 0L) {
+                return PageStep.Continue(y + before)
+            }
+            // A target in a view zone lands on the next text row in the direction of travel.
+            val local = if (y < 0.0) 0.0 else if (y >= row.height) row.height - 0.5 else y
+            return PageStep.Hit(row.source(row.ink.layout.hitTest(Point(x, local))))
+        }
+        var visual = folds.index(from.line)
+        val y = caret.y + caret.height / 2.0 + if (down) frame.size.height else -frame.size.height
+        var step = visit(from, visual, y)
+        while (true) {
+            when (step) {
+                case Hit(val pos) -> return pos
+
+                case Continue(val remaining) -> {
+                    visual += if (down) 1L else -1L
+                    val next = visual
+                    step = ink
+                        .withLine(folds.line(next), frame) { row -> visit(row, next, remaining) }
+                }
+            }
+        }
     }
     internal fun close() {
         for (entry in cache)
@@ -199,7 +240,7 @@ internal class CodeLayout(val ink: EditorInk) {
             case Some(val caret) -> {
                 val top = caret.top(index)
                 val bottom = top + caret.height
-                if (state.centerReveal)
+                if (state.reveal?.center == Some(true))
                     y = (top + bottom - size.height) / 2.0
                 else if (top < y)
                     y = top
@@ -401,13 +442,15 @@ internal class CodeLayout(val ink: EditorInk) {
             val pending = state.reveal
             val pinned = if (held?.request ==
                 Some(scroll.requestRevision) &&
-                (pending == None || !state.centerReveal)
+                pending?.center !=
+                Some(true)
             )
                 Some(locate(held!!.offset, held!!.affinity))
             else
                 None
             val target = when (pending) {
-                case Some(val range) -> Some(locate(range.end, TextAffinity.Downstream))
+                case Some(val request) ->
+                    Some(locate(request.position.byteOffset, request.position.affinity))
                 case None -> None
             }
             val viewport = measureViewportRows(

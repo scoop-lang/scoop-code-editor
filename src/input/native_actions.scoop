@@ -235,5 +235,5 @@ private fun CodeEditorState.performCommand(cmd: TextEditCommand) {
             if (mounted?.ended == Some(false)) mounted!!.preferredX = []
         }
     }
-    if (mounted?.ended == Some(false)) revealRange(selections.primary.range)
+    if (mounted?.ended == Some(false)) revealCursor()
 }

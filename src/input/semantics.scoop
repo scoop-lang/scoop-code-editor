@@ -31,7 +31,7 @@ internal fun EditorInk.syncSemantics() {
                             SemanticActionResult.InvalidArgument
                         else {
                             editor.setSelections([CodeSelection.offsets(next.anchor, next.cursor)])
-                            editor.revealRange(next.range)
+                            editor.revealCursor()
                             SemanticActionResult.Completed
                         }
                     }

@@ -51,8 +51,14 @@ internal class BracketMatcher(private val doc: CodeDocument) {
     private fun potential(at: Long): Boolean {
         if (at < doc.byteLength) {
             val next = treeByte(doc.root, at)
-            for (d in delimiters)
-                if (d.bytes[0L] == next) return true
+            for (d in delimiters) {
+                val bytes = d.bytes
+                if (bytes[0L] == next) return true
+                // A caret can also sit between scalars of a longer delimiter.
+                for (i in 1L..<bytes.size)
+                    if (i <= at && bytes[i] == next && treeByte(doc.root, at - i) == bytes[0L])
+                        return true
+            }
         }
         if (at > 0L) {
             val last = treeByte(doc.root, at - 1L)
@@ -189,9 +195,7 @@ private fun CodeEditorState.followBracket(select: Boolean) {
         }
     }
     setSelections(result, old.primaryIndex)
-    revealRange(
-        Utf8Range(selections.primary.cursor.byteOffset, selections.primary.cursor.byteOffset)
-    )
+    revealCursor()
 }
 
 internal fun CodeEditorState.installBracketActions() {
