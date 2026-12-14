@@ -39,7 +39,7 @@ internal class EditorInk(private val props: Props<EditorContents>, scope: Compon
     internal var input = EditorInputSession(editor)
     internal val viewport = scope.scrollViewport(editor.scroll)
     internal val area = scope
-        .createArea(focusable = true, textInput = !editor.readOnly) { c, e -> event(c, e) }
+        .createArea(focusable = true, textInput = editor.acceptsTextInput) { c, e -> event(c, e) }
     internal val focus = scope.focusTarget(area)
     internal val semantics = scope.semantics(SemanticRole.TextField)
     private fun scrollbarOptions(): ViewportScrollbarOptions = ViewportScrollbarOptions(
@@ -145,7 +145,7 @@ internal class EditorInk(private val props: Props<EditorContents>, scope: Compon
         }
         cancelMinimap()
         if (!editor.options.minimap) mapCache = None
-        area.textInput = !editor.readOnly
+        area.textInput = editor.acceptsTextInput
         barOptions = scrollbarOptions()
         bars.update()
         refreshInput()
@@ -224,7 +224,7 @@ internal class EditorInk(private val props: Props<EditorContents>, scope: Compon
             editor = contents.state
             viewport.state = editor.scroll
             area.scope.enabled = true
-            area.textInput = !editor.readOnly
+            area.textInput = editor.acceptsTextInput
             input = EditorInputSession(editor)
             selectionMatches = SelectionMatches(editor)
             layoutEngine.anchor = None

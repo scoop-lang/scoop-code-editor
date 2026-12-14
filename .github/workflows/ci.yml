@@ -73,7 +73,7 @@ jobs:
           fetch_locked --purpose test
           fetch_locked --examples
           fetch_locked --examples --purpose test
-      - name: Check the editor and build both demos
+      - name: Check the editor and build the examples
         run: |
           git ls-files -z -- '*.scoop' | xargs -0 "$DRIVER" fmt --check
           "$DRIVER" check . --tests --release --frozen
@@ -114,8 +114,9 @@ jobs:
             esac
             "$DRIVER" test . --release --frozen --filter "($suite)"
           done
-      - name: Exercise the Playground and Review examples
+      - name: Exercise the editor examples
         run: |
+          "$DRIVER" test . --example demo --release --frozen --filter WorkspaceTests
           "$DRIVER" test . --example playground --release --frozen
           "$DRIVER" test . --example review --release --frozen
 

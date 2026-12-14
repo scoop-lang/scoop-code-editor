@@ -1,0 +1,11 @@
+package scoop.examples.sky
+
+struct Star(val name: String, val localName: String, val magnitude: Double)
+
+fun visibleStars(catalog: Array<Star>, limit: Double): Array<Star> {
+    val result = ArrayList<Star>()
+    for (star in catalog) {
+        if (star.magnitude <= limit) result.add(star)
+    }
+    return result.toArray()
+}

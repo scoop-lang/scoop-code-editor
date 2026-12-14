@@ -1,0 +1,103 @@
+package scoop.examples.demo
+
+import scoop.graphics.*
+import scoop.icons.lucide.*
+import scoop.ui.*
+import scoop.ui.component.*
+import scoop.ui.style.Insets
+
+private fun fileColor(kind: Syntax): Color = when (kind) {
+    case Scoop -> cyan
+    case Json -> accent
+    case Toml -> pink
+    case Plain -> muted
+}
+
+private fun section(text: String): View = frame(caption(text, muted, 11.5, 650)) {
+    padding = Some(Insets(16.0, 16.0, 0.0, 7.0))
+    alignment = Alignment(AxisAlignment.Start, AxisAlignment.Center)
+}
+
+private fun fileRow(
+    name: String,
+    depth: Double,
+    selected: Boolean,
+    dirty: Boolean,
+    symbol: View,
+    action: () -> Unit
+): View {
+    val content = row {
+        alignment = CrossAlignment.Center
+        spacing = 8.0
+        padding = Insets(depth, 0.0, 8.0, 0.0)
+        add(symbol)
+        item(caption(name, if (selected) ink else muted, 13.0, if (selected) 550 else 400)) {
+            grow = 1.0;
+            basis = FlexBasis.Fixed(0.0)
+        }
+        if (dirty) add(caption("●", accent, 9.0))
+    }
+    return fill(
+        button(content, action) {
+            size = ButtonSize.Sm
+            variant = ButtonVariant.Ghost
+            style { surface { padding = Some(Insets()) } }
+            semantics = ComponentSemantics(name = Some(name))
+        },
+        if (selected) selectedRow else sidebar
+    )
+}
+
+private fun EditorWindow.listFiles(file: FileItem, depth: Double, items: ArrayList<View>) {
+    val w = workspace
+    val expanded = file.children
+    val active = tab.buffer.path == Some(file.path)
+    val symbol = if (file.directory)
+        glyph(if (expanded?.size == None) chevronRight else chevronDown, ink, 14.0)
+    else
+        glyph(scoop.icons.lucide.file, fileColor(syntaxFor(file.name)), 14.0)
+    items
+        .add(
+            fileRow(file.name, depth, active, false, symbol) {
+                w
+                    .report {
+                        if (file.directory) {
+                            if (file.children?.size == None) file.expand() else file.children = None
+                        } else
+                            w.open(file.path)
+                    }
+            }
+        )
+    for (child in expanded ?: [])
+        listFiles(child, depth + 15.0, items)
+}
+
+internal fun EditorWindow.filePanel(): View {
+    val w = workspace
+    val rows = ArrayList<View>()
+    rows.add(section("已打开的文件"))
+    for (buffer in w.buffers) {
+        val symbol = glyph(file, fileColor(buffer.kind), 14.0)
+        rows
+            .add(
+                fileRow(buffer.name, 17.0, buffer === tab.buffer, buffer.dirty, symbol) {
+                    w.show(buffer)
+                }
+            )
+    }
+    rows.add(section("文件夹"))
+    when (w.folder) {
+        case Some(val root) -> listFiles(root, 15.0, rows)
+        case None -> rows.add(button("打开文件夹…", { openFolder() }) { variant = ButtonVariant.Ghost })
+    }
+    return fill(
+        scrollArea(
+            column {
+                alignment = CrossAlignment.Stretch
+                for (view in rows)
+                    add(view)
+            }
+        ),
+        sidebar
+    )
+}

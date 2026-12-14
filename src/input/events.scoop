@@ -8,7 +8,7 @@ import scoop.window.*
 
 internal fun EditorInk.publish(value: TextInputState, origin: TextInputOrigin? = None) {
     val active = connection ?: return
-    if (ended || retiring || !area.isFocusActive || editor.readOnly) return
+    if (ended || retiring || !area.isFocusActive || !editor.acceptsTextInput) return
     val caret = area.visibleCaretBounds ?: Rect(0.0, 0.0, 0.0, 0.0)
     val rect = LogicalRect(
         LogicalPosition(caret.x, caret.y),
@@ -50,7 +50,7 @@ internal fun EditorInk.native(event: TextInputEvent) {
                 connection ==
                 None ||
                 !area.isFocusActive ||
-                editor.readOnly ||
+                !editor.acceptsTextInput ||
                 (batch.origin != None && Some(batch.origin!!.connection) != connection)
             )
                 return

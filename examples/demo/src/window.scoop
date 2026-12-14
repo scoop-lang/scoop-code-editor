@@ -1,0 +1,273 @@
+package scoop.examples.demo
+
+import scoop.graphics.*
+import scoop.graphics.svg.SvgAsset
+import scoop.icons.lucide.*
+import scoop.surface.*
+import scoop.ui.*
+import scoop.ui.component.*
+import scoop.ui.editor.*
+import scoop.ui.style.Insets
+import scoop.ui.style.Orientation
+import scoop.window.*
+
+private val splitRight = SvgAsset(
+    """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>"""
+)
+
+private val splitDown = SvgAsset(
+    """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18"/></svg>"""
+)
+
+internal fun caption(
+    text: String,
+    tint: Color = muted,
+    points: Double = 12.0,
+    bold: Int = 400
+): View = label(text) {
+    settings {
+        maxLines = Some(1L);
+        ellipsis = "…"
+    }
+    style {
+        fontSize = Some(points);
+        weight = Some(bold);
+        color = Some(tint)
+    }
+}
+
+internal fun fill(content: View, tint: Color): View = frame(content) {
+    style { background(Some(Paint(tint))) }
+}
+
+internal fun glyph(asset: SvgAsset, tint: Color = muted, points: Double = 15.0): View = icon(
+    asset
+) {
+    size = points;
+    color = Some(tint)
+}
+
+private fun tool(asset: SvgAsset, description: String, action: () -> Unit): View {
+    val control = button(glyph(asset, ink, 16.0), action) {
+        size = ButtonSize.IconSm
+        variant = ButtonVariant.Ghost
+        semantics = ComponentSemantics(name = Some(description))
+    }
+    return tooltip(control, description)
+}
+
+private fun small(text: String, action: () -> Unit): View = button(caption(text, ink), action) {
+    size = ButtonSize.Xs
+    variant = ButtonVariant.Ghost
+}
+
+private fun EditorWindow.toolbar(): View {
+    val window = this
+    val w = workspace
+    val buffer = tab.buffer
+    val parent = when (buffer.path) {
+        case Some(val path) ->
+            when (path.parent) {
+                case Some(val root) -> root.fileName?.decodeUtf8Lossy() ?: "";
+                case None -> ""
+            }
+        case None -> ""
+    }
+    val path = if (parent == "") buffer.name else parent + "   ›   " + buffer.name
+    return fill(
+        row {
+            padding = Insets(8.0, 3.0, 8.0, 3.0)
+            spacing = 3.0
+            alignment = CrossAlignment.Center
+            add(
+                tool(panelLeft, "切换侧栏") {
+                    window.sidebarVisible = !window.sidebarVisible;
+                    window.focusEditor()
+                }
+            )
+            add(tool(folder, "打开文件夹") { window.openFolder() })
+            add(tool(file, "打开文件") { window.openFile() })
+            add(tool(save, "保存") { window.save() })
+            item(caption("   " + path, muted, 12.5)) {
+                grow = 1.0;
+                basis = FlexBasis.Fixed(0.0)
+            }
+            add(small("悬停") { window.languageAction("lsp.hover") })
+            add(small("转到定义") { window.languageAction("lsp.definition") })
+            add(small("补全") { window.languageAction("lsp.complete") })
+            add(tool(search, "查找和替换") { window.editor.find.openPanel() })
+            add(tool(splitRight, "左右拆分   Ctrl+W  v") { w.split(true) })
+            add(tool(splitDown, "上下拆分   Ctrl+W  s") { w.split(false) })
+            if (w.panes.size > 1L) add(tool(minus, "合并当前分栏   Ctrl+W  q") { w.merge(w.active) })
+            add(tool(info, "键盘操作   ?") { window.help.value = true })
+        },
+        sidebar
+    )
+}
+
+private class PaneView(val window: EditorWindow, val pane: Pane, scope: ComponentScope) :
+    Component(scope) {
+    private val w = window.workspace
+    init {
+        scope.input.captureHandler = { _, event ->
+            when (event) {
+                case Pointer(
+                    InputPointerEvent.Button(_, MouseButton.Left, ElementState.Pressed, _)
+                ) -> {
+                    if (w.active !== pane) {
+                        w.active = pane
+                        window.prefix = ""
+                    }
+                }
+
+                else -> Unit
+            }
+        }
+    }
+
+    public override fun render(): View {
+        val group = pane
+        val host = window
+        val model = w
+        val content = group.selected.view
+        val tint = if (model.active === group) accent else strip
+        val tabs = documentTabs(group.tabs) {
+            tabWidth = 153.0
+            headerHeight = 39.0
+            retention = ContentRetention.Dispose
+            onValueChange = { _ ->
+                model.active = group
+                host.focusEditor()
+            }
+            onCloseRequest = { item ->
+                host.closeTab(group, item.key)
+                false
+            }
+            onAdd = Some(
+                {
+                    model.active = group
+                    model.newFile()
+                    host.changeMode(Mode.Insert)
+                }
+            )
+        }
+        return column {
+            alignment = CrossAlignment.Stretch
+            separator { color = Some(tint) }
+            // DocumentTabs measures its page with unbounded height. Give the editor
+            // the actual remaining viewport, including when resizing nested splits.
+            add(tabs)
+            item(content) {
+                basis = FlexBasis.Fixed(0.0);
+                grow = 1.0
+            }
+        }
+    }
+}
+
+private fun EditorWindow.panes(node: Layout): View = when (node) {
+    case Leaf(val group) -> {
+        val window = this
+        component({ mount -> PaneView(window, group, mount) }, group.key)
+    }
+
+    case Branch(val split) -> {
+        val a = panes(split.first)
+        val b = panes(split.second)
+        resizable(split.sizes.binding()) {
+            key = split.key
+            clip = true
+            orientation = if (split.sideBySide) Orientation.Horizontal else Orientation.Vertical
+            panel(firstPanel, a) { minimum = 130.0 }
+            panel(secondPanel, b) { minimum = 130.0 }
+            handle(firstPanel) { hitWidth = 8.0 }
+        }
+    }
+}
+
+internal fun EditorWindow.editorWindow(): View {
+    val body = panes(workspace.layout)
+    val files = filePanel()
+    val main = if (sidebarVisible)
+        resizable(widths.binding()) {
+            key = ViewKey.Text("workbench")
+            panel(firstPanel, files) {
+                minimum = 154.0;
+                maximum = Some(360.0)
+            }
+            panel(secondPanel, body) { minimum = 310.0 }
+            handle(firstPanel) { hitWidth = 6.0 }
+        }
+    else
+        body
+    val top = toolbar()
+    val window = this
+    val bottom = component({ mount -> StatusBar(window, mount) })
+    val questionText = caption(question, ink, 14.0)
+    val confirmation = alertDialog(confirm.binding(), questionText) {
+        onClosed = { _ -> window.focusEditor() }
+        cancel("取消")
+        action(
+            "放弃修改",
+            {
+                window.confirm.value = false
+                window.discard()
+                window.discard = {}
+            }
+        ) { variant = ButtonVariant.Destructive }
+    }
+    val shortcuts = dialog(help.binding(), quickHelp()) {
+        width = 470.0
+        scrollable = true
+        onClosed = { _ -> window.focusEditor() }
+    }
+    val chrome = fill(
+        column {
+            alignment = CrossAlignment.Stretch
+            add(top)
+            item(main) {
+                grow = 1.0;
+                basis = FlexBasis.Fixed(0.0)
+            }
+            separator { color = Some(edge) }
+            add(bottom)
+            add(confirmation)
+            add(shortcuts)
+        },
+        canvas
+    )
+    val support = scope.application.desktopCapabilities().menus
+    return if (support.applicationMenuBar || support.windowMenuBar)
+        nativeWindowMenuBar(chrome, commands())
+    else
+        chrome
+}
+
+private fun quickHelp(): View = column {
+    spacing = 9.0
+    alignment = CrossAlignment.Stretch
+    add(caption("键盘操作", ink, 17.0, 620))
+    add(caption("普通模式下先选中内容，再执行操作。", muted, 13.0))
+    for (
+        (keys, text) in [
+            ("i  /  a  /  o", "在选区前、选区后、下一行插入"),
+            ("Esc", "关闭提示或返回普通模式"),
+            ("h  j  k  l   ·   v", "移动光标 · 切换选择模式"),
+            ("w  /  b  /  x", "向后选词、向前选词、选中行"),
+            ("d  c  y  p   ·   u  U", "删除、修改、复制、粘贴 · 撤销、重做"),
+            ("g g   /   g e   /   /", "文档开头、文档末尾、查找"),
+            ("Ctrl+Tab  /  Ctrl+Shift+Tab", "下一个、上一个标签"),
+            ("Ctrl+W  v  /  s", "左右拆分、上下拆分"),
+            ("Ctrl+W  w  /  q  /  o", "切换分栏、合并当前、只留当前"),
+            ("Space k  /  g d", "查看签名、转到定义"),
+            ("Ctrl+Space  /  F8", "补全、下一个诊断"),
+            ("点击状态栏的语言名称", "加载 .tmLanguage.json")
+        ]
+    ) {
+        row {
+            alignment = CrossAlignment.Center
+            item(caption(keys, accent, 12.5, 550)) { basis = FlexBasis.Fixed(183.0) }
+            add(caption(text, ink, 12.5))
+        }
+    }
+}

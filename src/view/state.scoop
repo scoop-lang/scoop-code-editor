@@ -79,6 +79,18 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
             }
         }
 
+    private var textInput = true
+    /** Disable the native typing/IME connection in command modes without locking editor actions. */
+    public var textInputEnabled: Boolean
+        get() = textInput
+        set(value) {
+            if (value != textInput) {
+                textInput = value
+                mounted?.settingsChanged()
+            }
+        }
+    internal val acceptsTextInput: Boolean get() = textInput && !readOnly
+
     public fun onViewportChange(listener: (Array<Utf8Range>) -> Unit): Closeable {
         requireOpen()
         return viewportEvents.listen(listener)

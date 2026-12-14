@@ -1,0 +1,123 @@
+package scoop.examples.demo
+
+import scoop.platform.system.*
+import scoop.ui.*
+import scoop.ui.component.*
+import scoop.ui.editor.*
+import scoop.window.*
+
+private fun primaryKey(key: String, shifted: Boolean = false): ShortcutChord? = Some(
+    ShortcutChord(
+        ShortcutKey.Logical(LogicalKey.Character(key)),
+        ShortcutModifiers(primary = true, shift = shifted)
+    )
+)
+
+internal fun EditorWindow.commands(): NativeMenuContent {
+    val host = this
+    val w = workspace
+    val mac = operatingSystem == OperatingSystem.Darwin
+    val file = nativeMenu {
+        item(
+            ViewKey.Text("new"),
+            "新建文件",
+            { _ ->
+                w.newFile();
+                host.changeMode(Mode.Insert)
+            }
+        ) { shortcut = primaryKey("n") }
+        item(ViewKey.Text("open"), "打开文件…", { _ -> host.openFile() }) { shortcut = primaryKey("o") }
+        item(ViewKey.Text("folder"), "打开文件夹…", { _ -> host.openFolder() }) {
+            shortcut = primaryKey("o", true)
+        }
+        separator(ViewKey.Text("save-section"))
+        item(ViewKey.Text("save"), "保存", { _ -> host.save() }) { shortcut = primaryKey("s") }
+        item(ViewKey.Text("save-as"), "另存为…", { _ -> host.save(true) }) {
+            shortcut = primaryKey("s", true)
+        }
+        item(ViewKey.Text("close"), "关闭标签页", { _ -> host.closeTab(w.active, host.tab.buffer.key) })
+        if (!mac) {
+            separator(ViewKey.Text("exit-section"))
+            role(ViewKey.Text("quit"), "退出", MenuRole.Quit) { shortcut = primaryKey("q") }
+        }
+    }
+    val edit = nativeMenu {
+        role(ViewKey.Text("undo"), "撤销", MenuRole.Undo) { shortcut = primaryKey("z") }
+        role(ViewKey.Text("redo"), "重做", MenuRole.Redo) { shortcut = primaryKey("z", true) }
+        separator(ViewKey.Text("clip"))
+        role(ViewKey.Text("cut"), "剪切", MenuRole.Cut) { shortcut = primaryKey("x") }
+        role(ViewKey.Text("copy"), "复制", MenuRole.Copy) { shortcut = primaryKey("c") }
+        role(ViewKey.Text("paste"), "粘贴", MenuRole.Paste) { shortcut = primaryKey("v") }
+        role(ViewKey.Text("select"), "全选", MenuRole.SelectAll) { shortcut = primaryKey("a") }
+        separator(ViewKey.Text("search"))
+        item(ViewKey.Text("find"), "查找和替换", { _ -> host.editor.find.openPanel() }) {
+            shortcut = primaryKey("f")
+        }
+        item(ViewKey.Text("line"), "转到行…", { _ -> host.editor.runAction("navigation.goToLine") })
+    }
+    val view = nativeMenu {
+        item(
+            ViewKey.Text("side"),
+            "切换侧栏",
+            { _ ->
+                host.sidebarVisible = !host.sidebarVisible;
+                host.focusEditor()
+            }
+        ) { shortcut = primaryKey("b") }
+        item(
+            ViewKey.Text("map"),
+            "切换小地图",
+            { _ ->
+                val enabled = host.editor.options.minimap
+                host.editor.updateOptions { minimap = !enabled }
+            }
+        )
+        item(
+            ViewKey.Text("wrap"),
+            "切换自动换行",
+            { _ ->
+                val enabled = host.editor.options.softWrap
+                host.editor.updateOptions { softWrap = !enabled }
+            }
+        )
+        separator(ViewKey.Text("panes"))
+        item(ViewKey.Text("right"), "左右拆分", { _ -> w.split(true) }) { shortcut = primaryKey("\\") }
+        item(ViewKey.Text("below"), "上下拆分", { _ -> w.split(false) }) {
+            shortcut = primaryKey("\\", true)
+        }
+        item(ViewKey.Text("next"), "切换分栏", { _ -> w.nextPane() }) { enabled = w.panes.size > 1L }
+        item(ViewKey.Text("merge"), "合并当前分栏", { _ -> w.merge(w.active) }) {
+            enabled = w.panes.size > 1L
+        }
+    }
+    val language = nativeMenu {
+        item(ViewKey.Text("grammar"), "加载 TextMate 语法…", { _ -> host.grammar() })
+        separator(ViewKey.Text("server"))
+        item(ViewKey.Text("hover"), "查看悬停信息", { _ -> host.languageAction("lsp.hover") })
+        item(ViewKey.Text("definition"), "转到定义", { _ -> host.languageAction("lsp.definition") })
+        item(ViewKey.Text("complete"), "补全", { _ -> host.languageAction("lsp.complete") })
+        item(ViewKey.Text("fold"), "更新折叠范围", { _ -> host.languageAction("folds") })
+        item(ViewKey.Text("diagnostics"), "下一条诊断", { _ -> host.editor.nextDiagnostic() })
+    }
+    return nativeMenu {
+        if (mac)
+            submenu(
+                ViewKey.Text("app"),
+                "Scoop Code",
+                nativeMenu {
+                    role(ViewKey.Text("quit"), "退出 Scoop Code", MenuRole.Quit) {
+                        shortcut = primaryKey("q")
+                    }
+                }
+            )
+        submenu(ViewKey.Text("file"), "文件", file)
+        submenu(ViewKey.Text("edit"), "编辑", edit)
+        submenu(ViewKey.Text("view"), "视图", view)
+        submenu(ViewKey.Text("language"), "语言", language)
+        submenu(
+            ViewKey.Text("help"),
+            "帮助",
+            nativeMenu { item(ViewKey.Text("keys"), "键盘操作", { _ -> host.help.value = true }) }
+        )
+    }
+}

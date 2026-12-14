@@ -1,0 +1,96 @@
+package scoop.examples.demo
+
+import scoop.collections.*
+import scoop.compiler.includeStr
+import scoop.platform.fs.*
+import scoop.platform.io.writeText
+import scoop.text.*
+import scoop.window.Utf8Range
+import scoop.ui.editor.CodeDocument
+import scoop.ui.state
+
+/** A real project for the server, even when the bundle starts in an unrelated directory. */
+internal class Sample : Closeable {
+    private val temp = createTempDirectory(prefix = "scoop-code-").canonicalize()
+    val root = temp.child("night-sky")
+    init {
+        try {
+            root.child("src").createDirectories()
+            root.child("Cone.toml").writeText(includeStr("../sample/Cone.toml"))
+            root.child("Cone.lock").writeText(includeStr("../sample/Cone.lock"))
+            root.child("src/main.scoop").writeText(includeStr("../sample/src/main.scoop"))
+            root.child("src/stars.scoop").writeText(includeStr("../sample/src/stars.scoop"))
+            root.child("sky.json").writeText(includeStr("../sample/sky.json"))
+        } catch (error: Throwable) {
+            close()
+            throw error
+        }
+    }
+
+    fun contains(path: Path): Boolean {
+        var item = path
+        while (item != temp)
+            item = item.parent ?: return false
+        return true
+    }
+
+    public override fun close() = temp.deleteRecursively()
+}
+
+internal class FileItem(val path: Path, val directory: Boolean) {
+    val name = path.fileName?.decodeUtf8Lossy() ?: path.display()
+    var children by state<Array<FileItem>?>(None)
+    fun expand() {
+        val items = ArrayList<FileItem>()
+        path
+            .entries()
+            .use { entries ->
+                for (entry in entries) {
+                    val name = entry.name.decodeUtf8Lossy()
+                    if (name == ".git" || name == "target" || name == ".DS_Store") continue
+                    val kind = entry.path.metadata(false).kind
+                    if (kind == FileKind.Regular || kind == FileKind.Directory)
+                        items.add(FileItem(entry.path, kind == FileKind.Directory))
+                }
+            }
+        children = Some(items.sortedBy { (if (it.directory) "0" else "1") + it.name }.toArray())
+    }
+}
+
+internal fun readSource(path: Path): String {
+    if (path.metadata().kind != FileKind.Regular) throw IllegalArgumentException(Some("请选择普通文本文件"))
+    val text = path.readText()
+    if (text.contains('\u0000')) throw IllegalArgumentException(Some("无法编辑二进制文件"))
+    return text
+}
+
+internal fun saveSource(doc: CodeDocument, path: Path, baseline: String?): String {
+    val contents = doc.read(Utf8Range(0L, doc.byteLength))
+    val existing = path.exists()
+    val mode = if (existing) {
+        val info = path.metadata()
+        if (info.kind != FileKind.Regular) throw IllegalArgumentException(Some("请选择普通文件"))
+        // Check write access without truncating the destination.
+        File.open(path, OpenOptions(read = false, write = true)).close()
+        info.permissions.and(0x1ff)
+    } else
+        0x1b6
+    val staging = createTempDirectory(path.parent, ".scoop-code-")
+    try {
+        val file = staging.child("document")
+        val options = OpenOptions(read = false, write = true, createNew = true, mode = mode)
+        File
+            .open(file, options)
+            .use { output ->
+                output.writeText(contents)
+                output.syncAll()
+            }
+        if (baseline != None && (!path.exists() || path.readText() != baseline!!))
+            throw IllegalStateException(Some("磁盘上的文件已改变，请另存为其他文件"))
+        file.moveTo(path, replaceExisting = existing)
+    } finally {
+        staging.deleteRecursively()
+    }
+    doc.markSaved()
+    return contents
+}

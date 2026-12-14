@@ -1,0 +1,85 @@
+package scoop.examples.demo
+
+import scoop.graphics.*
+import scoop.ui.editor.nextDiagnostic
+import scoop.ui.*
+import scoop.ui.component.*
+import scoop.ui.style.Insets
+import scoop.window.Utf8Range
+
+private fun statusItem(title: String, tint: Color, action: () -> Unit): View = button(
+    caption(title, tint, 11.5, 550),
+    action
+) {
+    size = ButtonSize.Xs
+    variant = ButtonVariant.Ghost
+}
+
+internal class StatusBar(private val window: EditorWindow, scope: ComponentScope) :
+    Component(scope) {
+    public override fun render(): View {
+        val host = window
+        val w = host.workspace
+        w.statusRevision.value
+        val editor = host.editor
+        val document = editor.document
+        val buffer = host.tab.buffer
+        val offset = editor.selections.primary.cursor.byteOffset
+        val line = document.positionAt(offset).line
+        val column = document.read(Utf8Range(document.lineRange(line).start, offset)).charLength
+        val selections = editor.selections.values.size
+        val location = if (selections > 1L)
+            f"${selections} 个选区"
+        else
+            f"第 ${line + 1L} 行，第 ${column + 1L} 列"
+        val(name, tint) = when (host.mode) {
+            case Normal -> ("NORMAL", accent)
+            case Insert -> ("INSERT", green)
+            case Select -> ("SELECT", cyan)
+        }
+        val hint = when (host.prefix) {
+            "window" -> "v 左右拆分    s 上下拆分    w 切换    q 合并    o 只留当前"
+            "space" -> "k 悬停    f 打开文件    w 分栏"
+            "g" -> "d 定义    g 开头    e 末尾    n 下一标签    p 上一标签"
+            "[", "]" -> "d 跳转到诊断"
+            else -> if (host.mode == Mode.Normal) "i 插入    v 选择    ? 帮助" else "Esc 普通模式"
+        }
+        val info = (host.tab.language?.lastError ?: None)?.message ?: w.message
+        val modeKey = statusItem(name, strip) {
+            host.changeMode(if (host.mode == Mode.Insert) Mode.Normal else Mode.Insert)
+            host.focusEditor()
+        }
+        val binding = buffer.binding
+        val problems = binding?.diagnostics?.size ?: 0L
+        val server = if (binding?.isOpen == Some(true))
+            f"●  scoop-lsp    ${problems} 条诊断"
+        else if (binding?.isClosed == Some(false)) "◌  正在连接" else "○  LSP 离线"
+        val service = statusItem(server, if (problems > 0L) pink else muted) {
+            if (binding?.isOpen == Some(true)) {
+                if (!editor.nextDiagnostic()) w.message = "没有诊断"
+            } else
+                w.message = (binding?.client?.error ?: None)?.message ?: "未连接 scoop-lsp"
+            host.focusEditor()
+        }
+        val syntax = statusItem(buffer.syntax, ink) { host.grammar() }
+        val note = caption(if (info == "") hint else info, if (info == "") muted else accent, 11.5)
+        return fill(
+            row {
+                alignment = CrossAlignment.Center
+                spacing = 13.0
+                padding = Insets(0.0, 0.0, 6.0, 0.0)
+                add(fill(modeKey, tint))
+                add(caption(location, ink, 11.5))
+                item(note) {
+                    basis = FlexBasis.Fixed(0.0);
+                    grow = 1.0
+                }
+                if (buffer.kind == Syntax.Scoop && buffer.path != None) add(service)
+                add(caption(f"空格: ${editor.options.indentSize}", muted, 11.5))
+                add(caption("UTF-8", muted, 11.5))
+                add(syntax)
+            },
+            sidebar
+        )
+    }
+}

@@ -1,0 +1,29 @@
+package scoop.examples.sky
+
+// 城市上空的亮星。星等越小，星光越亮。
+private val winter = [
+    Star("Sirius", "天狼星", -1.46),
+    Star("Capella", "五车二", 0.08),
+    Star("Rigel", "参宿七", 0.13),
+    Star("Aldebaran", "毕宿五", 0.85),
+    Star("Betelgeuse", "参宿四", 0.50),
+    Star("Pollux", "北河三", 1.14),
+    Star("Procyon", "南河三", 0.34)
+]
+
+fun main() {
+    val limit = 0.8
+    val stars = visibleStars(winter, limit)
+
+    println(f"冬季星空 · ${stars.size} 颗亮星")
+    for (star in stars) {
+        val label = describe(star)
+        println(label)
+    }
+}
+
+private fun describe(star: Star): String {
+    val name = star.name
+    val magnitude = star.magnitude
+    return f"${name}  /  ${star.localName}  (${magnitude})"
+}

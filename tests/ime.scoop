@@ -17,6 +17,31 @@ private fun commit(text: String): TextInputOperation = TextInputOperation
 @Test
 private class EditorInputTests {
     @Test
+    fun commandModeRejectsNativeTextButAllowsEditsAndUndo() {
+        val doc = CodeDocument("ab")
+        CodeEditorState(doc)
+            .use { view ->
+                val session = EditorInputSession(view)
+                assertTrue(view.textInputEnabled)
+                view.textInputEnabled = false
+                assertTrue(
+                    session.accept(TextInputBatch(None, [commit("i")]))?.acknowledgement == None
+                )
+                assertTrue(
+                    session.accept(TextInputBatch(None, [pre("拼")]))?.acknowledgement == None
+                )
+                assertFalse(session.composing)
+                assertEquals(CodeEditResult.Applied, view.deleteGrapheme(true))
+                assertEquals("b", doc.read(doc.lineRange(0L)))
+                assertEquals(CodeEditResult.Applied, view.undo())
+                session.synchronize()
+                view.textInputEnabled = true
+                session.batch([commit("中")])
+                assertEquals("中ab", doc.read(doc.lineRange(0L)))
+            }
+    }
+
+    @Test
     fun failedObserverResynchronizesTheCommittedInputBeforeTheNextBatch() {
         val doc = CodeDocument("a")
         val editor = CodeEditorState(doc)

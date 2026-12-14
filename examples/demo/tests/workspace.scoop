@@ -1,0 +1,121 @@
+package scoop.examples.demo
+
+import scoop.platform.fs.*
+import scoop.test.*
+import scoop.textmate.*
+import scoop.ui.editor.*
+
+@Test
+private class WorkspaceTests {
+    @Test
+    fun nestedSplitsShareEditsButKeepSelectionsAndTabsIndependent() {
+        Workspace()
+            .use { w ->
+                w.start([])
+                assertEquals(3L, w.buffers.size)
+                val left = w.current
+                val call = left.editor.selections.primary.range
+                assertEquals("main.scoop", left.buffer.name)
+                assertFalse(left.editor.textInputEnabled)
+                assertFailsWith<IllegalArgumentException> {
+                    w.save(left.buffer, left.buffer.path!!)
+                }
+                assertEquals("keyword", left.buffer.document.lineTokens(0L)[0L].category)
+                w.cycle(1L)
+                assertEquals("stars.scoop", w.current.buffer.name)
+                w.cycle(1L)
+                assertEquals("TOML", w.current.buffer.syntax)
+                assertEquals("type", w.current.buffer.document.lineTokens(2L)[0L].category)
+                w.cycle(1L)
+                assertTrue(w.current === left)
+                w.enableTyping(true)
+                w.split(true)
+                val right = w.current
+                assertTrue(left.editor.textInputEnabled && right.editor.textInputEnabled)
+                w.enableTyping(false)
+                assertFalse(left.editor.textInputEnabled || right.editor.textInputEnabled)
+                assertTrue(left.editor !== right.editor)
+                assertTrue(left.editor.document === right.editor.document)
+                right.editor.setSelections([CodeSelection.caret(0L)])
+                assertEquals(call, left.editor.selections.primary.range)
+                assertEquals(CodeEditResult.Applied, right.editor.typeText("//test\n"))
+                assertTrue(left.buffer.dirty)
+                assertTrue(w.panes[0L].tabs.value.value.tabs[0L].dirty)
+                assertEquals(CodeEditResult.Applied, left.editor.undo())
+                assertFalse(right.buffer.dirty)
+                w.split(false)
+                assertEquals(3L, w.panes.size)
+                when (w.layout) {
+                    case Branch(val branch) -> {
+                        assertTrue(branch.sideBySide)
+                        when (branch.second) {
+                            case Branch(val child) -> assertFalse(child.sideBySide)
+                            else -> fail()
+                        }
+                    }
+
+                    else -> fail()
+                }
+                w.newFile()
+                val unique = w.current
+                unique.editor.typeText("new")
+                w.merge(w.active)
+                assertEquals(2L, w.panes.size)
+                w.show(unique.buffer)
+                assertTrue(unique.editor === w.current.editor)
+                assertTrue(unique.buffer.dirty)
+                w.closeTab(w.active, left.buffer.key)
+                assertTrue(left.editor.isClosed)
+                assertFalse(right.editor.isClosed)
+                assertTrue(w.lastView(right.buffer))
+            }
+    }
+
+    @Test
+    fun sameFileSaveAsExternalChangesAndCustomGrammar() {
+        val temp = createTempDirectory(prefix = "editor-test-").canonicalize()
+        try {
+            val path = temp.child("示例 #1.json")
+            val grammar = temp.child("example.tmLanguage.json")
+            path.writeText("{\"id\": true}\r\n")
+            assertEquals(path, localFile(fileUri(path)))
+            Workspace()
+                .use { w ->
+                    w.start([path, path])
+                    assertEquals(1L, w.buffers.size)
+                    val buffer = w.current.buffer
+                    assertEquals("type", buffer.document.lineTokens(0L)[0L].category)
+                    grammar
+                        .writeText(
+                            """{"scopeName":"source.test","patterns":[{"match":"id","name":"keyword"}]}"""
+                        )
+                    w.loadGrammar(buffer, grammar)
+                    assertEquals("keyword", buffer.document.lineTokens(0L)[0L].category)
+                    grammar.writeText("{}")
+                    assertFailsWith<GrammarException> { w.loadGrammar(buffer, grammar) }
+                    assertEquals("source.test", buffer.syntax)
+                    w.current.editor.typeText("🌙")
+                    path.writeText("changed outside")
+                    assertFailsWith<IllegalStateException> { w.save(buffer, path) }
+                    assertTrue(buffer.dirty)
+                    val copy = temp.child("copy.json")
+                    w.save(buffer, copy)
+                    assertEquals("changed outside", path.readText())
+                    assertEquals("🌙{\"id\": true}\r\n", copy.readText())
+                    assertFalse(buffer.dirty)
+                    w.current.editor.typeText("⭐")
+                    w.save(buffer, copy)
+                    assertEquals("🌙⭐{\"id\": true}\r\n", copy.readText())
+                    assertFalse(buffer.dirty)
+                    w.open(path)
+                    assertFailsWith<IllegalArgumentException> { w.save(buffer, path) }
+                    w.closeTab(w.active, w.current.buffer.key)
+                    w.closeTab(w.active, buffer.key)
+                    assertEquals(1L, w.buffers.size)
+                    assertEquals(0L, w.current.editor.document.byteLength)
+                }
+        } finally {
+            temp.deleteRecursively()
+        }
+    }
+}

@@ -54,3 +54,6 @@ path = "examples/playground"
 
 [[examples]]
 path = "examples/review"
+
+[[examples]]
+path = "examples/demo"

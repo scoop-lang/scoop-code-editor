@@ -1,0 +1,79 @@
+format = 2
+
+[[resolutions]]
+root = "."
+purpose = "production"
+target = "aarch64-apple-darwin"
+root-coordinate = "scoop.examples:night-sky:0.1.0"
+
+[[resolutions.nodes]]
+coordinate = "scoop.examples:night-sky:0.1.0"
+kind = "executable"
+dependencies = ["scoop:scoop.core:0.1.0"]
+test-dependencies = []
+
+[resolutions.nodes.source]
+kind = "path"
+path = "."
+
+[[resolutions.nodes]]
+coordinate = "scoop:scoop.core:0.1.0"
+kind = "library"
+dependencies = []
+test-dependencies = []
+
+[resolutions.nodes.source]
+kind = "sysroot"
+name = "scoop.core"
+
+[[resolutions]]
+root = "."
+purpose = "production"
+target = "x86_64-pc-windows-msvc-ucrt"
+root-coordinate = "scoop.examples:night-sky:0.1.0"
+
+[[resolutions.nodes]]
+coordinate = "scoop.examples:night-sky:0.1.0"
+kind = "executable"
+dependencies = ["scoop:scoop.core:0.1.0"]
+test-dependencies = []
+
+[resolutions.nodes.source]
+kind = "path"
+path = "."
+
+[[resolutions.nodes]]
+coordinate = "scoop:scoop.core:0.1.0"
+kind = "library"
+dependencies = []
+test-dependencies = []
+
+[resolutions.nodes.source]
+kind = "sysroot"
+name = "scoop.core"
+
+[[resolutions]]
+root = "."
+purpose = "production"
+target = "x86_64-unknown-linux-gnu"
+root-coordinate = "scoop.examples:night-sky:0.1.0"
+
+[[resolutions.nodes]]
+coordinate = "scoop.examples:night-sky:0.1.0"
+kind = "executable"
+dependencies = ["scoop:scoop.core:0.1.0"]
+test-dependencies = []
+
+[resolutions.nodes.source]
+kind = "path"
+path = "."
+
+[[resolutions.nodes]]
+coordinate = "scoop:scoop.core:0.1.0"
+kind = "library"
+dependencies = []
+test-dependencies = []
+
+[resolutions.nodes.source]
+kind = "sysroot"
+name = "scoop.core"

@@ -1,0 +1,28 @@
+{
+  "name": "Scoop",
+  "scopeName": "source.scoop",
+  "fileTypes": ["scoop"],
+  "patterns": [
+    { "name": "comment.line.double-slash.scoop", "match": "//.*" },
+    { "include": "#block" },
+    { "name": "string.quoted.triple.scoop", "begin": "\"\"\"", "end": "\"\"\"" },
+    { "name": "string.quoted.double.scoop", "begin": "f?\"", "end": "\"",
+      "patterns": [
+        { "include": "#escape" },
+        { "name": "constant.other.interpolation.scoop", "match": "\\$\\{[^}]*\\}" }
+      ]
+    },
+    { "name": "string.quoted.single.scoop", "begin": "'", "end": "'", "patterns": [{ "include": "#escape" }] },
+    { "name": "meta.annotation.scoop", "match": "@[a-zA-Z_][a-zA-Z_0-9]*" },
+    { "name": "constant.language.scoop", "match": "\\b(true|false|None|Some|Unit)\\b" },
+    { "name": "constant.numeric.scoop", "match": "\\b(0[xX][0-9A-Fa-f_]+|[0-9][0-9_]*(\\.[0-9_]+)?)[uULf]*\\b" },
+    { "name": "keyword.control.scoop", "match": "\\b(package|import|as|fun|val|var|if|else|when|case|for|while|do|in|is|return|continue|break|try|catch|finally|throw|class|struct|interface|enum|object|init|companion|public|private|internal|protected|override|open|abstract|suspend|inline|const|operator|constructor|this|super|typealias|where)\\b" },
+    { "name": "entity.name.type.scoop", "match": "\\b[A-Z][a-zA-Z_0-9]*\\b" },
+    { "name": "entity.name.function.scoop", "match": "\\b[a-z_][a-zA-Z_0-9]*(?=\\s*\\()" },
+    { "name": "keyword.operator.scoop", "match": "[-+/*%=!<>?:&|]+" }
+  ],
+  "repository": {
+    "block": { "name": "comment.block.scoop", "begin": "/\\*", "end": "\\*/", "patterns": [{ "include": "#block" }] },
+    "escape": { "name": "constant.character.escape.scoop", "match": "\\\\." }
+  }
+}

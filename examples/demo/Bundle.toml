@@ -1,0 +1,31 @@
+[bundle]
+schema = 1
+name = "editor-demo"
+version = "0.1.0"
+identifier = "org.scoop.examples.editor-demo"
+display-name = "Scoop Code"
+description = "Native multi-pane code editor with TextMate highlighting and LSP"
+repository = "https://github.com/scoop-lang/scoop-code-editor"
+publisher = "Scoop contributors"
+icons = ["packaging/icon.png"]
+
+[bundle.macos]
+formats = ["app"]
+
+[bundle.linux]
+formats = ["deb", "appimage"]
+categories = ["Development", "TextEditor"]
+terminal = false
+
+[bundle.linux.deb]
+maintainer = "Scoop contributors"
+section = "editors"
+depends = ["libgtk-4-1 (>= 4.18)", "libadwaita-1-0 (>= 1.4)"]
+
+[bundle.windows]
+formats = ["nsis", "msi"]
+install-mode = "per-user"
+vc-runtime = "system"
+
+[bundle.windows.msi]
+upgrade-code = "6c10e785-f12c-5f40-b73f-f3b2c0807b73"
