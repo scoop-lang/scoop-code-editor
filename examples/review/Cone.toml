@@ -15,7 +15,7 @@ kind = "executable"
 "scoop:scoop.ui.component" = "0.1.0"
 "scoop:scoop.ui.style" = "0.1.0"
 "scoop:scoop.ui.style.shadcn" = "0.1.0"
-"scoop:scoop.ui.editor" = { version = "0.1.0", path = "../.." }
+"scoop:scoop.ui.editor" = { version = "0.1.1", path = "../.." }
 
 [test-dependencies]
 "scoop:scoop.test" = "0.1.0"

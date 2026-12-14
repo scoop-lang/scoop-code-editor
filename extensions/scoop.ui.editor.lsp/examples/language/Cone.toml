@@ -15,7 +15,7 @@ kind = "executable"
 "scoop:scoop.window" = "0.1.0"
 "scoop:scoop.ui.style" = "0.1.0"
 "scoop:scoop.ui.style.shadcn" = "0.1.0"
-"scoop:scoop.ui.editor" = { version = "0.1.0", path = "../../../.." }
+"scoop:scoop.ui.editor" = { version = "0.1.1", path = "../../../.." }
 "scoop:scoop.lsp" = { version = "0.1.0", path = "../../../scoop.lsp" }
 "scoop:scoop.ui.editor.lsp" = { version = "0.1.0", path = "../.." }
 "scoop:scoop.textmate" = { version = "0.1.0", path = "../../../scoop.textmate" }
