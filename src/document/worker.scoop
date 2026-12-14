@@ -1,0 +1,77 @@
+package scoop.ui.editor
+
+import scoop.platform.concurrent.*
+
+/** One running calculation and one pending replacement. Callers submit snapshots on the UI thread. */
+internal class SnapshotWorker(private val post: (() -> Unit) -> Boolean) :
+    Closeable {
+    private val lock = Mutex()
+    private val ready = ConditionVariable(lock)
+    private var pending: (() -> Unit)? = None
+    private var stopping = false
+    private var closed = false
+    val isClosed: Boolean get() = closed
+    private val generation = AtomicLong(0L)
+    private val worker = Thread.start { run() }
+
+    private fun empty(): Boolean = when (pending) {
+        case None -> true;
+        case Some(_) -> false
+    }
+    private fun take(): (() -> Unit)? = lock
+        .withLock {
+            while (empty() && !stopping)
+                ready.await()
+            val work = pending
+            pending = None
+            work
+        }
+
+    private fun run() {
+        while (true) {
+            val job = take() ?: return
+            job()
+        }
+    }
+
+    fun submit(compute: (() -> Boolean) ->(() -> Unit), failed: (Throwable) -> Unit) {
+        if (closed) throw IllegalStateException(Some("snapshot worker closed"))
+        val request = generation.fetchAdd(1L) + 1L
+        val work: () -> Unit = {
+            val cancelled = { generation.load() != request }
+            try {
+                val deliver = compute(cancelled)
+                if (generation.load() == request)
+                    post { if (generation.load() == request) deliver() }
+            } catch (error: Throwable) {
+                if (generation.load() == request)
+                    post { if (generation.load() == request) failed(error) }
+            }
+            Unit
+        }
+        lock
+            .withLock {
+                pending = Some(work);
+                ready.broadcast()
+            }
+    }
+
+    public fun cancel() {
+        if (closed) return
+        generation.fetchAdd(1L)
+        lock.withLock { pending = None }
+    }
+    public override fun close() {
+        if (closed) return
+        cancel()
+        closed = true
+        lock
+            .withLock {
+                stopping = true;
+                ready.broadcast()
+            }
+        worker.join()
+        ready.dispose()
+        lock.dispose()
+    }
+}

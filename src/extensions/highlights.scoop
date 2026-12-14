@@ -57,7 +57,7 @@ internal fun paintCurrentLine(canvas: Canvas, frame: EditorFrame, row: ScreenRow
                             Rect(
                                 frame.gutter,
                                 row.top + rect.y - frame.origin.y,
-                                frame.size.width - frame.gutter,
+                                frame.viewport.width - frame.gutter,
                                 rect.height
                             ),
                             Paint(color = opt.theme.currentLine)

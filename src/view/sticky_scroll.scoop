@@ -1,0 +1,165 @@
+package scoop.ui.editor
+
+import scoop.collections.HashMap
+import scoop.graphics.*
+import scoop.graphics.text.*
+import scoop.ui.ScrollOrigin
+import scoop.ui.component.ItemExtentIndex
+import scoop.window.Utf8Range
+
+internal struct StickySlot(val start: Double, val top: Double, val end: Double)
+
+internal fun stickySlot(start: Double, height: Double, bottom: Double): StickySlot = StickySlot(
+    start,
+    atMost(start, bottom - height),
+    atMost(start + height, bottom)
+)
+
+internal class StickyRow(
+    val line: Long,
+    val sourceStart: Long,
+    val slot: StickySlot,
+    val ink: ShapedLine,
+    val label: ShapedLine?
+) {
+    fun release() {
+        ink.release()
+        label?.release()
+    }
+}
+
+internal fun CodeSnapshot.prefixOf(range: Utf8Range, limit: Long): Utf8Range {
+    if (range.end - range.start <= limit) return range
+    var end = range.start + limit
+    while (end > range.start && !scalarBoundary(root, end))
+        end -= 1L
+    return Utf8Range(range.start, end)
+}
+
+/** The height index and the paragraph references are borrowed only during this measure pass. */
+internal class StickyLayout(
+    private val root: FoldParents,
+    private val input: EditorInputSession,
+    private val doc: CodeSnapshot,
+    private val folds: FoldProjection,
+    private val index: ItemExtentIndex,
+    private val before: HashMap<Long, Double>,
+    private val height: Double,
+    val limit: Long,
+    private val header: (Long) -> ShapedLine,
+    private val number: (Long) -> ShapedLine?
+) {
+    // A probe for reveal does not own any paragraphs. Only the final frame retains titles.
+    fun collect(y: Double, output: ArrayList<StickyRow>? = None): Double {
+        val source = input.editor.document
+        var parent = root
+        var start = 0.0
+        var previousFirst = -1L
+        var previousLast = doc.lineCount
+        for (_ in 0L..<limit) {
+            val at = y + start
+            if (at < 0.0 || at >= index.total) break
+            val probe = folds.line(index.indexAt(at))
+            val logical = when (input.reverseMap) {
+                case Some(val map) -> source.positionAt(map.map(doc.lineRange(probe).start)).line
+                case None -> probe
+            }
+            val next = parent.child(logical) ?: break
+            val range = next.range
+            val offset = source.lineRange(range.first).start
+            var first = range.first
+            var last = range.last
+            when (input.previewMap) {
+                case Some(val map) -> {
+                    first = doc.positionAt(map.map(offset)).line
+                    last = doc
+                        .positionAt(map.map(source.lineRange(last).end, CodeStickiness.Before))
+                        .line
+                }
+
+                case None -> {}
+            }
+            if (first <= previousFirst || last > previousLast) break
+            if (first >=
+                last ||
+                first >
+                probe ||
+                last <
+                probe ||
+                folds.hidden(first) ||
+                folds.endOfFold(first) !=
+                None
+            )
+                break
+            val natural = index.prefix(folds.index(first)) + (before[first] ?: 0.0)
+            if (natural >= at) break
+            val bottom = index.prefix(folds.index(last) + 1L) - y
+            if (bottom <= start) break
+            val body = header(first)
+            val h = body.layout.lines[0L].rect.height
+            if (h <= 0.0 || start + h > height / 3.0) break
+            val slot = stickySlot(start, h, bottom)
+            if (output?.size != None) {
+                val label = number(first)
+                output!!.add(StickyRow(first, offset, slot, body.retain(), label))
+            }
+            if (bottom < start + h) return slot.end
+            parent = next
+            previousFirst = first
+            previousLast = last
+            start += h
+        }
+        return start
+    }
+}
+
+internal fun EditorInk.showParent(row: StickyRow) {
+    val request = editor.scroll.beginLayoutRequest(ScrollOrigin.User)
+    editor.reveal = None
+    layoutEngine.anchor = Some(
+        ReadingAnchor(row.sourceStart, row.slot.start, request, TextAffinity.Downstream, true)
+    )
+    scope.requestLayout()
+}
+
+internal fun paintSticky(canvas: Canvas, frame: EditorFrame) {
+    if (frame.sticky.size == 0L) return
+    val width = frame.viewport.width
+    val opt = frame.options
+    val area = Rect(0.0, 0.0, width, frame.bodyTop)
+    canvas.drawRect(area, Paint(color = opt.background))
+    canvas.drawRect(area, Paint(color = opt.gutter.withAlpha(0.07)))
+    for (row in frame.sticky) {
+        val s = row.slot
+        canvas
+            .withState { title ->
+                title.clipRect(Rect(0.0, s.start, width, s.end - s.start))
+                when (row.label) {
+                    case Some(val label) ->
+                        title
+                            .drawText(
+                                label.layout,
+                                Point(frame.gutter - label.layout.size.width - 6.0, s.top)
+                            )
+                    case None -> {}
+                }
+                if (width > frame.gutter) {
+                    title
+                        .clipRect(
+                            Rect(frame.gutter, s.start, width - frame.gutter, s.end - s.start)
+                        )
+                    title
+                        .drawText(
+                            row.ink.layout,
+                            Point(
+                                frame.gutter - frame.origin.x,
+                                s.top - row.ink.layout.lines[0L].rect.y
+                            )
+                        )
+                }
+                Unit
+            }
+    }
+    val edge = atLeast(frame.bodyTop - 1.0, 0.0)
+    canvas.drawRect(Rect(0.0, edge, width, frame.bodyTop - edge), Paint(color = opt.gutter))
+}

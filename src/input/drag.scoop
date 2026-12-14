@@ -54,6 +54,24 @@ private fun EditorInk.pointerUnit(
 
 internal fun EditorInk.beginDrag(point: Point, count: Long, mods: Modifiers) {
     val frame = currentFrame() ?: return
+    if (!frame.inBody(point)) {
+        clearDiagnosticHover()
+        if (point.x >= frame.viewport.width) {
+            when (frame.minimap) {
+                case Some(val map) -> pressMap(map, point)
+                case None -> {}
+            }
+            return
+        }
+        if (point.x >= 0.0 && point.x < frame.viewport.width)
+            for (row in frame.sticky) {
+                if (point.y >= row.slot.start && point.y < row.slot.end) {
+                    showParent(row)
+                    return
+                }
+            }
+        return
+    }
     if (point.x >= 0.0 && point.x < 4.0) {
         val pos = markerAtPoint(frame, point)
         if (pos != None) {
@@ -134,14 +152,15 @@ internal fun EditorInk.beginDrag(point: Point, count: Long, mods: Modifiers) {
 
 internal fun EditorInk.finishDrag() {
     drag = None
+    mapDrag = None
     dragScroll.cancel()
 }
 
 internal fun EditorInk.updateDrag(point: Point, frame: EditorFrame) {
     val gesture = drag ?: return
     gesture.point = point
-    val x = clampCoordinate(point.x, frame.size.width)
-    val y = clampCoordinate(point.y, frame.size.height - 1.0)
+    val x = clampCoordinate(point.x, frame.viewport.width)
+    val y = frame.bodyTop + clampCoordinate(point.y - frame.bodyTop, frame.bodyHeight - 1.0)
     val hit = frame.hit(Point(x, y)) ?: return
     when (gesture.column) {
         case Some(val c) -> {
@@ -166,7 +185,14 @@ internal fun EditorInk.updateDrag(point: Point, frame: EditorFrame) {
                 )
         }
     }
-    if (point.x < 0.0 || point.y < 0.0 || point.x > frame.size.width || point.y >= frame.size.height
+    if (point.x <
+        0.0 ||
+        point.y <
+        frame.bodyTop ||
+        point.x >
+        frame.viewport.width ||
+        point.y >=
+        frame.viewport.height
     ) {
         if (!dragScroll.isScheduled)
             dragScroll.schedule(MonotonicTimeSource.now() + Duration.milliseconds(16L))
@@ -178,10 +204,12 @@ internal fun EditorInk.scrollDrag() {
     val gesture = drag ?: return
     val frame = accepted ?: return
     val p = gesture.point
-    val dx = if (p.x < 0.0) p.x else if (p.x > frame.size.width) p.x - frame.size.width else 0.0
-    val dy = if (p.y < 0.0)
-        p.y
-    else if (p.y >= frame.size.height) p.y - frame.size.height + 1.0 else 0.0
+    val dx = if (p.x < 0.0)
+        p.x
+    else if (p.x > frame.viewport.width) p.x - frame.viewport.width else 0.0
+    val dy = if (p.y < frame.bodyTop)
+        p.y - frame.bodyTop
+    else if (p.y >= frame.viewport.height) p.y - frame.viewport.height + 1.0 else 0.0
     if (dx == 0.0 && dy == 0.0) return
     val moved = editor
         .scroll

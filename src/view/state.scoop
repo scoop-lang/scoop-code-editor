@@ -5,7 +5,7 @@ import scoop.graphics.text.TextPosition
 import scoop.ui.*
 import scoop.window.Utf8Range
 
-internal struct RevealRequest(val position: TextPosition, val center: Boolean)
+internal struct RevealRequest(val position: TextPosition, val center: Boolean, val request: ULong)
 
 public class CodeEditorState public constructor(public val document: CodeDocument) : Closeable {
     internal val identity = EditorIdentity()
@@ -62,7 +62,7 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
             if (old === value) return
             settings = value
             if (old.theme !== value.theme) activeFind?.themeChanged()
-            if (!old.sameLayout(value))
+            if (!old.sameLayout(value) || !old.sameNavigation(value))
                 mounted?.settingsChanged()
             else if (!old.samePaint(value)) mounted?.scope?.requestFrame()
         }
@@ -94,7 +94,7 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
         val local = ink.clippedCaret(frame, frame.displayPosition(position)) ?: return None
         return ink.area.toWindow(local)
     }
-    private fun isVisible(position: TextPosition): Boolean {
+    internal fun isVisible(position: TextPosition): Boolean {
         val ink = mounted ?: return false
         val frame = ink.currentFrame() ?: return false
         val r = frame.displayCaret(frame.displayPosition(position)) ?: return false
@@ -102,13 +102,13 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
             frame.gutter &&
             r.x +
             r.width <=
-            frame.size.width -
+            frame.viewport.width -
             4.0 &&
             r.y >=
-            0.0 &&
+            frame.bodyTop &&
             r.y +
             r.height <=
-            frame.size.height
+            frame.viewport.height
     }
     public fun revealRange(range: Utf8Range, center: Boolean = false) {
         if (!validRange(document.root, range))
@@ -125,22 +125,22 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
     private fun requestReveal(position: TextPosition, center: Boolean) {
         folding.reveal(document.positionAt(position.byteOffset).line)
         if (!center && reveal == None && isVisible(position)) return
-        reveal = Some(RevealRequest(position, center))
         when (mounted) {
             case Some(val ink) -> {
                 val held = ink.layoutEngine.anchor
                 val previous = scroll.requestRevision
                 val request = scroll.beginLayoutRequest()
+                reveal = Some(RevealRequest(position, center, request))
                 if (!center && held?.request == Some(previous)) {
                     val a = held!!
                     ink.layoutEngine.anchor = Some(
-                        ReadingAnchor(a.offset, a.screenY, request, a.affinity)
+                        ReadingAnchor(a.offset, a.screenY, request, a.affinity, a.alignHeader)
                     )
                 }
                 ink.scope.requestLayout()
             };
 
-            case None -> {}
+            case None -> reveal = Some(RevealRequest(position, center, scroll.requestRevision))
         }
     }
     public fun requestFocus(): Boolean = mounted?.focus?.handle?.requestFocus() ?: false

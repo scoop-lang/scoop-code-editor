@@ -28,6 +28,12 @@ public class CodeEditorOptionsBuilder internal constructor(initial: CodeEditorOp
     public var multiCursorPaste: CodeMultiCursorPaste = initial?.multiCursorPaste ?:
         CodeMultiCursorPaste.Spread
     public var scrollbars: ScrollbarVisibility = initial?.scrollbars ?: ScrollbarVisibility.Auto
+    public var minimap: Boolean = initial?.minimap ?: false
+    /** Requested width in logical pixels. Narrow views hide the map automatically. */
+    public var minimapWidth: Double = initial?.minimapWidth ?: 88.0
+    public var stickyScroll: Boolean = initial?.stickyScroll ?: false
+    /** Outermost expanded parents to show, between 1 and 10 inclusive. */
+    public var stickyScrollMaxLines: Long = initial?.stickyScrollMaxLines ?: 3L
     public var highlightCurrentLine: Boolean = initial?.highlightCurrentLine ?: true
     public var highlightSelectionMatches: Boolean = initial?.highlightSelectionMatches ?: true
     public var highlightBrackets: Boolean = initial?.highlightBrackets ?: true
@@ -130,6 +136,10 @@ public class CodeEditorOptions internal constructor(b: CodeEditorOptionsBuilder)
     public val insertSpaces: Boolean = b.insertSpaces
     public val multiCursorPaste: CodeMultiCursorPaste = b.multiCursorPaste
     public val scrollbars: ScrollbarVisibility = b.scrollbars
+    public val minimap: Boolean = b.minimap
+    public val minimapWidth: Double = b.minimapWidth
+    public val stickyScroll: Boolean = b.stickyScroll
+    public val stickyScrollMaxLines: Long = b.stickyScrollMaxLines
     public val highlightCurrentLine: Boolean = b.highlightCurrentLine
     public val highlightSelectionMatches: Boolean = b.highlightSelectionMatches
     public val highlightBrackets: Boolean = b.highlightBrackets
@@ -141,6 +151,10 @@ public class CodeEditorOptions internal constructor(b: CodeEditorOptionsBuilder)
     public val foldingControls: Boolean = b.foldingControls
 
     init {
+        if (!minimapWidth.isFinite() || minimapWidth <= 0.0)
+            throw IllegalArgumentException(Some("minimap width must be finite and positive"))
+        if (stickyScrollMaxLines < 1L || stickyScrollMaxLines > 10L)
+            throw IllegalArgumentException(Some("sticky scroll limit must be between 1 and 10"))
         for (column in rulers)
             if (column <= 0L) throw IllegalArgumentException(Some("ruler column must be positive"))
         if (tabSize <= 0L || indentSize <= 0L)
@@ -170,6 +184,14 @@ public class CodeEditorOptions internal constructor(b: CodeEditorOptionsBuilder)
             showControlCharacters ==
             other.showControlCharacters
     }
+
+    // Independent of paragraph metrics and the diff viewer's aligned rows.
+    internal fun sameNavigation(other: CodeEditorOptions): Boolean = minimap ==
+        other.minimap &&
+        (!minimap || minimapWidth == other.minimapWidth) &&
+        stickyScroll ==
+        other.stickyScroll &&
+        (!stickyScroll || stickyScrollMaxLines == other.stickyScrollMaxLines)
 
     internal fun samePaint(other: CodeEditorOptions): Boolean {
         if (background != other.background || caret != other.caret || selection != other.selection)

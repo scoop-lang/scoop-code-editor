@@ -104,6 +104,12 @@ Alt 点击可追加光标，Alt+Shift 拖动在视觉行上形成矩形选区。
 
 折叠保留首行，在该行末显示可点击的省略号。点边栏箭头或执行命令可折叠／展开当前层、递归处理子层或处理全部范围。主修饰键与 Alt 加左右方括号调整当前范围，再加 Shift 递归操作。主修饰键与 Alt 加 0 或 9 折叠或展开全部范围。手动范围优先，新的手动范围取代同首行或与它交叉的旧范围，折叠状态以本次传入的 `collapsed` 为准，独立嵌套范围保留。隐藏正文继续参加文档读取、复制、着色与查找。导航、矩形列选、控件和滚动按可见行排版，查找与显式跳转会展开目标所在的折叠层。两个视图可呈现不同的行，视口事件按段报告真正可见的源码范围。
 
+### 小地图与父级吸顶
+
+`codeEditor` 的只读和可编辑视图均可独立开启[小地图与父级吸顶](MINIMAP-STICKY-SCROLL.md)。右侧小地图抽样显示折叠投影的单色轮廓，框标出滚动窗口。点击框外的轨道居中定位，拖动框滚动。标题按展开的折叠范围从外向内置顶，随范围末行推出，点击回到对应源行。`scroll.revealParent` 回到最内层可见标题。两种操作保留横向位置、焦点、选区、折叠和历史。`hitTest` 在两处返回 `None`。
+
+吸顶最多占窗口高度的三分之一。`visibleRanges` 和视口通知仅含仍有部分可见的正文视觉行。光标显露和按页移动使用未被标题遮住的区域。选区、原生输入和读屏均使用原始正文。差异比较视图忽略这两项配置。
+
 ### 逐行着色与主题
 
 `CodeLanguage.tokenizer` 可接入宿主的 `CodeTokenizer`。着色器从不可变的初始状态开始，按逻辑行返回 UTF-8 字节区间、类别名及下一行的入口状态。区间按源码顺序排列，彼此不重叠。文档共享行结果。编辑使涉及的行失效，后续行的入口状态与已有结果相同时复用剩余区间。主题和视图装饰独立叠加，均不进入正文或撤销栈。
@@ -159,6 +165,8 @@ Alt 点击可追加光标，Alt+Shift 拖动在视觉行上形成矩形选区。
 | `theme`、`text`、`background`、`gutter`、`caret`、`selection` | 浅色主题，14 点 Menlo / monospace。颜色跟随主题，显式设置的颜色保留。`text { … }` 在当前 TextStyle 上叠加，完整赋值固定文字样式。`inheritThemeColors()` 恢复随主题变化，保留字体等度量 |
 | `tabSize`、`indentSize`、`insertSpaces`、`multiCursorPaste` | Tab 默认 4 列，缩进跟随 Tab，显式设置后独立。`inheritTabSize()` 恢复跟随。两种宽度必须为正。默认使用制表符，多光标粘贴按 Spread 分配 |
 | `softWrap`、`lineNumbers`、`glyphMargin`、`foldingControls`、`scrollbars` | 默认不折行，显示行号、图标槽和折叠控件，滚动条为 Auto |
+| `minimap`、`minimapWidth` | 默认关闭，期望宽度 88 个逻辑像素，要求有限且为正。最多占可用宽度的五分之一，文字至少留 240 像素，地图不足 48 像素时自动隐藏 |
+| `stickyScroll`、`stickyScrollMaxLines` | 默认关闭，最多吸顶 3 行，可设为 1 到 10 行 |
 | `highlightCurrentLine`、`highlightSelectionMatches`、`highlightBrackets`、`indentGuides`、`whitespace`、`showControlCharacters`、`rulers` | 默认启用三种高亮，其余关闭，标尺为空。标尺列必须为正。无布局影响的输入配置无需重排 |
 
 ## 差异比较与合并

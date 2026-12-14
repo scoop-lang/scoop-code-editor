@@ -25,8 +25,56 @@ fun printPalette(colors: Array<Swatch>) {
     }
 }
 
+// 逐页输出色板，便于检查打印前的色名和色值。
+class PaletteBook(val colors: Array<Swatch>) {
+    fun printPages(pageSize: Long) {
+        if (pageSize <= 0L) return
+        var index = 0L
+        var page = 1L
+        while (index < colors.size) {
+            println("第 " + page.toString() + " 页")
+            val end = index + pageSize
+            while (index < end && index < colors.size) {
+                val swatch = colors[index]
+                val name = swatch.name
+                val value = swatch.hex
+                if (value.byteLength == 7L) {
+                    println(name + "  " + value)
+                } else {
+                    println(name + "  待校对")
+                }
+                index += 1L
+            }
+            println("")
+            page += 1L
+        }
+    }
+
+    fun findByName(name: String): Swatch? {
+        for (swatch in colors) {
+            if (swatch.name == name) {
+                return Some(swatch)
+            }
+        }
+        return None
+    }
+
+    fun printLegend(names: Array<String>) {
+        for (name in names) {
+            when (findByName(name)) {
+                case Some(val color) -> println(color.name + "  " + color.hex)
+                case None -> println(name + "  尚未收录")
+            }
+        }
+    }
+}
+
 fun main() {
-    printPalette(coastalPalette())
+    val colors = coastalPalette()
+    val book = PaletteBook(colors)
+    printPalette(colors)
+    book.printPages(2L)
+    book.printLegend(["海松", "礁石", "珊瑚"])
 }
 """
 

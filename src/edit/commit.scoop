@@ -137,6 +137,15 @@ private fun CodeDocument.commitPlan(
         view.lensStore.map(plan.mapping)
         view.mapGeneratedPairs(plan.mapping)
         view.folding.changed(plan.mapping)
+        when (view.mounted) {
+            case Some(val ink) -> {
+                ink.parents?.edited(previous, this, plan.mapping)
+                ink.mapCache?.edited(previous.version, version, plan.mapping)
+                ink.cancelMinimap()
+            }
+
+            case None -> {}
+        }
         val matching = when (owner) {
             case Some(val active) -> active === view;
             case None -> false

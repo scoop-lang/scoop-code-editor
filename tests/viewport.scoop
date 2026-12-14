@@ -11,6 +11,97 @@ import scoop.window.*
 
 @Test
 private class ViewportCommandTests {
+    @Test(useProcess = true)
+    fun stickyRowsMeetAtTheirOwnEdgesAndLeaveTogetherAtASharedEnd() {
+        val doc = CodeDocument("outer\nchild\ninner\nitem\nitem\nitem\n" + "next\n".repeat(40L))
+        doc.setFoldingRanges(0L, [CodeFoldRange(0L, 5L), CodeFoldRange(2L, 5L)])
+        val e = CodeEditorState(doc)
+        e.updateOptions { stickyScroll = true }
+        runViewport(e) { stage, frame ->
+            val h = frame.rows[0L].ink.layout.lines[0L].rect.height
+            val bottom = frame.rowAt(TextPosition(doc.lineRange(6L).start))!!.top
+            when (stage) {
+                case 0 -> {
+                    val inner = frame.rowAt(TextPosition(doc.lineRange(2L).start))!!
+                    e.scroll.scrollTo(Point(0.0, inner.top - h))
+                    false
+                }
+
+                case 1 -> {
+                    assertEquals(1L, frame.sticky.size)
+                    e.scroll.scrollBy(Point(0.0, 1.0))
+                    false
+                }
+
+                case 2 -> {
+                    assertEquals(2L, frame.sticky.size)
+                    assertEquals(2.0 * h, frame.bodyTop)
+                    e.scroll.scrollTo(Point(0.0, bottom - h * 1.5))
+                    false
+                }
+
+                case 3 -> {
+                    assertEquals(2L, frame.sticky.size)
+                    assertEquals(StickySlot(h, h * 0.5, h * 1.5), frame.sticky[1L].slot)
+                    e.scroll.scrollTo(Point(0.0, bottom - h))
+                    false
+                }
+
+                case 4 -> {
+                    assertEquals(1L, frame.sticky.size)
+                    e.scroll.scrollTo(Point(0.0, bottom - h * 0.5))
+                    false
+                }
+
+                case 5 -> {
+                    assertEquals(h * 0.5, frame.bodyTop)
+                    e.scroll.scrollTo(Point(0.0, bottom))
+                    false
+                }
+
+                else -> {
+                    assertEquals(0L, frame.sticky.size)
+                    assertFalse(e.canRunAction("scroll.revealParent"))
+                    assertTrue(frame.minimap?.top == None)
+                    true
+                }
+            }
+        }
+    }
+
+    @Test(useProcess = true)
+    fun delayedIndentIndexReusesOrdinaryEditsAndRejectsStaleRanges() {
+        val doc = CodeDocument("outer\n    child\n" + "        row\n".repeat(20000L))
+        val e = CodeEditorState(doc)
+        e.updateOptions { stickyScroll = true }
+        e.scroll.scrollTo(Point(0.0, 500.0))
+        runViewport(e) { _, frame ->
+            val parents = e.mounted!!.parents!!
+            if (parents.current()?.range == None) {
+                assertEquals(0L, frame.sticky.size)
+                false
+            } else if (doc.version == 0L) {
+                assertEquals(2L, frame.sticky.size)
+                assertEquals(1L, parents.builds)
+                doc.applyEdits(0L, [CodeEdit(Utf8Range(0L, 5L), "updated")])
+                false
+            } else if (doc.version == 1L) {
+                assertEquals("updated", frame.sticky[0L].ink.source)
+                assertEquals(1L, parents.builds)
+                doc.applyEdits(1L, [CodeEdit(Utf8Range(8L, 12L), "")])
+                // Enqueue an indent scan, then replace the candidates before delivery.
+                assertTrue(parents.current()?.range == None)
+                doc.setFoldingRanges(2L, [CodeFoldRange(2L, 18000L)])
+                false
+            } else {
+                assertEquals(1L, frame.sticky.size)
+                assertEquals(2L, frame.sticky[0L].line)
+                assertEquals(3L, parents.builds)
+                true
+            }
+        }
+    }
+
     @Test
     fun expandingLinesAndRestoringDirectedSelectionsUsesDocumentCoordinates() {
         val e = CodeEditorState(CodeDocument("a中\r\nbb\nxyz"))

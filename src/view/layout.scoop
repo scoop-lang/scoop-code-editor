@@ -11,8 +11,13 @@ internal class ReadingAnchor(
     val offset: Long,
     val screenY: Double,
     val request: ULong,
-    val affinity: TextAffinity
+    val affinity: TextAffinity,
+    val alignHeader: Boolean = false
 )
+
+internal fun atMost(value: Double, upper: Double): Double = if (value < upper) value else upper
+
+internal fun atLeast(value: Double, lower: Double): Double = if (value > lower) value else lower
 
 internal fun positive(value: Double): Double = if (value > 1.0) value else 1.0
 
@@ -108,7 +113,7 @@ internal class CodeLayout(val ink: EditorInk) {
             return PageStep.Hit(row.source(row.ink.layout.hitTest(Point(x, local))))
         }
         var visual = folds.index(from.line)
-        val y = caret.y + caret.height / 2.0 + if (down) frame.size.height else -frame.size.height
+        val y = caret.y + caret.height / 2.0 + if (down) frame.bodyHeight else -frame.bodyHeight
         var step = visit(from, visual, y)
         while (true) {
             when (step) {
@@ -123,7 +128,18 @@ internal class CodeLayout(val ink: EditorInk) {
             }
         }
     }
-    internal fun close() {
+    internal fun reset() {
+        close()
+        anchor = None
+        options = None
+        version = -1L
+        previousZones.clear()
+        previousBefore.clear()
+        projection = FoldProjection(0L, [])
+        index = ItemExtentIndex(0L, ItemExtent.Variable(20.0))
+    }
+
+    private fun close() {
         for (entry in cache)
             entry.release();
         cache.clear()
@@ -158,7 +174,8 @@ internal class CodeLayout(val ink: EditorInk) {
         line: Long,
         opt: CodeEditorOptions,
         wrap: Double,
-        used: ArrayList<ShapedLine>
+        used: ArrayList<ShapedLine>,
+        ending: String = suffix(line)
     ): ShapedLine {
         val styles = ink.decorationsFor(r)
         return shape(
@@ -168,7 +185,7 @@ internal class CodeLayout(val ink: EditorInk) {
             opt.tabSize,
             used,
             textStyleRuns(r, styles),
-            suffix(line),
+            ending,
             lineInlays(r, styles)
         )
     }
@@ -180,12 +197,15 @@ internal class CodeLayout(val ink: EditorInk) {
         gutter: Double,
         pinned: ViewportCaret?,
         screenY: Double,
-        reveal: ViewportCaret?
+        reveal: ViewportCaret?,
+        sticky: StickyLayout?,
+        map: MinimapRequest?
     ): ScrollLayout {
         val state = ink.editor
         val scroll = state.scroll
         var x = scroll.offset.x
-        var y = if (pinned != None) pinned!!.top(index) - screenY else scroll.offset.y
+        var y = map?.offset(index) ?:
+            if (pinned != None) pinned!!.top(index) - screenY else scroll.offset.y
         when (reveal) {
             case Some(val caret) -> {
                 val top = caret.top(index)
@@ -195,6 +215,20 @@ internal class CodeLayout(val ink: EditorInk) {
                 else if (top < y)
                     y = top
                 else if (bottom > y + size.height) y = bottom - size.height
+                if (sticky?.limit != None) {
+                    val titles = sticky!!
+                    val maxY = atLeast(index.total - size.height, 0.0)
+                    val firstY = atMost(atLeast(y, 0.0), maxY)
+                    val covered = titles.collect(firstY)
+                    if (state.reveal?.center == Some(true)) {
+                        y = (top + bottom - size.height - covered) / 2.0
+                        val next = titles.collect(atMost(atLeast(y, 0.0), maxY))
+                        y = (top + bottom - size.height - next) / 2.0
+                    } else if (top < firstY + covered) {
+                        y = top - covered
+                        if (y > 0.0 && titles.collect(y) > covered) y = top - size.height / 3.0
+                    }
+                }
                 if (caret.x < x)
                     x = caret.x
                 else if (caret.x > x + size.width - gutter - 4.0)
@@ -203,7 +237,7 @@ internal class CodeLayout(val ink: EditorInk) {
 
             case None -> {}
         }
-        val adjustment = if (pinned == None && reveal == None)
+        val adjustment = if (pinned == None && reveal == None && map?.request == None)
             None
         else
             Some(
@@ -225,7 +259,7 @@ internal class CodeLayout(val ink: EditorInk) {
         val r = frame.document.lineRange(line)
         val used = ArrayList<ShapedLine>()
         val wrap = if (frame.options.softWrap)
-            positive(frame.size.width - frame.gutter - 4.0)
+            positive(frame.viewport.width - frame.gutter - 4.0)
         else
             -1.0
         val body = shapeSource(frame.document, r, line, frame.options, wrap, used)
@@ -241,8 +275,9 @@ internal class CodeLayout(val ink: EditorInk) {
     internal fun measure(context: MeasureContext, constraints: Constraints): EditorFrame {
         val state = ink.editor
         val opt = state.options
+        if (state.reveal?.request != Some(state.scroll.requestRevision)) state.reveal = None
         val doc = ink.input.preview ?: CodeSnapshot(state.document.root, state.document.version)
-        val size = constraints
+        val outer = constraints
             .constrain(Size(constraints.maxWidth ?: 640.0, constraints.maxHeight ?: 360.0))
         val folds = state.folding.projection(ink.input.preview, ink.input.previewMap)
         val gutter = (
@@ -253,6 +288,28 @@ internal class CodeLayout(val ink: EditorInk) {
         ) +
             (if (opt.foldingControls) 14.0 else 0.0) +
             (if (opt.glyphMargin) 14.0 else 0.0)
+        val content = ink.bars.contentViewport(outer, context.layoutDirection)
+        val mapWidth = minimapWidth(opt, content.width, gutter)
+        val size = Size(content.width - mapWidth, content.height)
+        val track = if (mapWidth > 0.0 && size.height > 0.0)
+            Some(
+                MinimapTrack(
+                    size.width, mapWidth, size.height, folds.count, doc.version, state
+                        .folding
+                        .revision,
+                    if (ink.input.composing) ink.input.state.revision else -1L
+                )
+            )
+        else
+            None
+        if (track == None) ink.mapCache = None
+        if (ink.mapDrag?.track != None && ink.mapDrag?.track != track) ink.cancelMinimap()
+        if (ink.mapRequest?.request !=
+            Some(state.scroll.requestRevision) ||
+            ink.mapRequest?.track !=
+            track
+        )
+            ink.mapRequest = None
         val wrap = if (opt.softWrap) positive(size.width - gutter - 4.0) else -1.0
         val widgets = WidgetLayout(ink, context, size, gutter, doc, folds)
         val estimate = positive(opt.text.fontSize * 1.45)
@@ -360,6 +417,35 @@ internal class CodeLayout(val ink: EditorInk) {
         val used = ArrayList<ShapedLine>()
         val measured = HashMap<Long, ShapedLine>()
         val rows = ArrayList<ScreenRow>()
+        val titles = ArrayList<StickyRow>()
+        val detached = HashMap<Long, ShapedLine>()
+        fun number(line: Long): ShapedLine? = if (opt.lineNumbers)
+            Some(shape((line + 1L).toString(), gutterStyle, -1.0, 1L, used))
+        else
+            None
+        fun header(line: Long): ShapedLine {
+            when (measured[folds.index(line)]) {
+                case Some(val body) -> return body
+                case None -> {}
+            }
+            when (detached[line]) {
+                case Some(val body) -> return body
+                case None -> {}
+            }
+            val full = doc.lineRange(line)
+            val prefix = doc.prefixOf(full, 4096L)
+            val body = shapeSource(
+                doc,
+                prefix,
+                line,
+                opt,
+                wrap,
+                used,
+                if (prefix.end == full.end) "" else "…"
+            )
+            detached.put(line, body)
+            return body
+        }
         fun measureBody(visual: Long): ShapedLine {
             when (measured[visual]) {
                 case Some(val body) -> return body
@@ -373,7 +459,11 @@ internal class CodeLayout(val ink: EditorInk) {
             if (lineWidth > maximumWidth) maximumWidth = lineWidth
             return body
         }
-        fun locate(original: Long, affinity: TextAffinity): ViewportCaret {
+        fun locate(
+            original: Long,
+            affinity: TextAffinity,
+            alignHeader: Boolean = false
+        ): ViewportCaret {
             val offset = ink.input.previewMap?.map(original) ?: original
             val visual = folds.index(doc.positionAt(offset).line)
             val line = folds.line(visual)
@@ -383,11 +473,28 @@ internal class CodeLayout(val ink: EditorInk) {
             val caret = body.layout.caret(body.display(local, affinity))
             return ViewportCaret(
                 visual, caret?.x ?: 0.0,
-                (widgets.before[line] ?: 0.0) + (caret?.y ?: 0.0),
+                (widgets.before[line] ?: 0.0) + if (alignHeader) 0.0 else caret?.y ?: 0.0,
                 caret?.height ?: positive(body.layout.size.height)
             )
         }
         try {
+            if (opt.stickyScroll && ink.parents?.revision == None)
+                ink.parents = Some(ParentIndex(ink))
+            val tree = if (opt.stickyScroll) ink.parents!!.current() else None
+            val sticky = when (tree) {
+                case Some(val root) ->
+                    Some(
+                        StickyLayout(
+                            root, ink.input, doc, folds, index, widgets.before,
+                            size.height, opt.stickyScrollMaxLines, { line -> header(line) }, {
+                                line
+                                ->
+                                number(line)
+                            }
+                        )
+                    )
+                case None -> None
+            }
             val held = anchor
             val pending = state.reveal
             val pinned = if (held?.request ==
@@ -395,7 +502,7 @@ internal class CodeLayout(val ink: EditorInk) {
                 pending?.center !=
                 Some(true)
             )
-                Some(locate(held!!.offset, held!!.affinity))
+                Some(locate(held!!.offset, held!!.affinity, held!!.alignHeader))
             else
                 None
             val target = when (pending) {
@@ -409,19 +516,33 @@ internal class CodeLayout(val ink: EditorInk) {
                     measureBody(visual);
                     Unit
                 },
-                { layoutScroll(size, gutter, pinned, held?.screenY ?: 0.0, target) }
+                {
+                    layoutScroll(
+                        size,
+                        gutter,
+                        pinned,
+                        held?.screenY ?: 0.0,
+                        target,
+                        sticky,
+                        ink.mapRequest
+                    )
+                }
             )
+            sticky?.collect(viewport.scroll.presentationOffset.y, Some(titles))
             for (visual in viewport.first..<viewport.end) {
                 val line = folds.line(visual)
                 val r = doc.lineRange(line)
                 val body = measured[visual]!!
-                val label = if (opt.lineNumbers)
-                    Some(shape((line + 1L).toString(), gutterStyle, -1.0, 1L, used))
-                else
-                    None
+                val label = number(line)
                 val original = ink.input.reverseMap?.map(r.start) ?: r.start
-                val header = opt.foldingControls &&
-                    state.folding.header(state.document.positionAt(original).line)
+                val header = if (!opt.foldingControls)
+                    false
+                else {
+                    val sourceLine = state.document.positionAt(original).line
+                    folds.endOfFold(line) !=
+                        None ||
+                        (tree?.header(sourceLine) ?: state.folding.header(sourceLine))
+                }
                 rows
                     .add(
                         ScreenRow(
@@ -443,26 +564,33 @@ internal class CodeLayout(val ink: EditorInk) {
                 }
             }
             val frame = EditorFrame(
+                state.identity,
                 doc,
                 revision,
                 opt,
                 viewport.scroll,
-                size,
+                outer,
                 gutter,
                 rows.toArray(),
                 ink.input.previewMap,
                 ink.input.reverseMap, ink.decorationRevision, ink.contents.widgets, scroll
-                    .requestRevision, folds, state.folding.revision, spaceWidth
+                    .requestRevision, folds, state.folding.revision, spaceWidth, content.x,
+                titles.toArray(), ink.parents?.revision ?: 0L,
+                ink.buildMinimap(track, doc, folds, index, viewport.scroll)
             )
             widgets.place(frame, index)
             return frame
         } catch (error: Throwable) {
+            for (title in titles)
+                title.release()
             for (row in rows) {
                 row.ink.release();
                 row.label?.release()
             }
             throw error
         } finally {
+            for (entry in detached)
+                entry.value.release()
             for (entry in measured)
                 entry.value.release()
             close()

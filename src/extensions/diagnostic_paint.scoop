@@ -47,10 +47,10 @@ internal fun paintMarker(
     val paint = Paint(color = frame.options.theme.diagnostics.forSeverity(detail.severity))
     markerRects(row, decoration.range) { r ->
         val y = row.top - frame.origin.y + r.y + r.height - 2.0
-        if (y < 0.0 || y >= frame.size.height) return@markerRects
+        if (y < 0.0 || y >= frame.viewport.height) return@markerRects
         val x = r.x + frame.gutter - frame.origin.x
         var start = if (x < frame.gutter) frame.gutter else x
-        val end = if (x + r.width > frame.size.width) frame.size.width else x + r.width
+        val end = if (x + r.width > frame.viewport.width) frame.viewport.width else x + r.width
         while (start < end) {
             val mid = if (start + 2.0 > end) end else start + 2.0
             val next = if (start + 4.0 > end) end else start + 4.0
@@ -77,17 +77,7 @@ internal fun firstMarker(row: ScreenRow, decorations: Array<CodeDecoration>): Co
 }
 
 internal fun EditorInk.markerAtPoint(frame: EditorFrame, point: Point): Long? {
-    if (!editor.document.diagnosticStore.hasMarkers ||
-        point.y <
-        0.0 ||
-        point.y >=
-        frame.size.height ||
-        point.x <
-        0.0 ||
-        point.x >=
-        frame.size.width
-    )
-        return None
+    if (!editor.document.diagnosticStore.hasMarkers || !frame.inBody(point)) return None
     val w = point.y + frame.origin.y
     for (row in frame.rows) {
         if (w < row.top || w >= row.top + row.height) continue

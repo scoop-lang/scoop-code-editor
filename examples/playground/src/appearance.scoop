@@ -25,8 +25,10 @@ private val mono = ["Menlo", "Cascadia Mono", "DejaVu Sans Mono", "monospace"]
 
 internal fun paneOptions(readOnly: Boolean): CodeEditorOptions {
     return codeEditorOptions {
-        theme = darkCodeTheme()
-        background = if (readOnly) panel else canvas
+        theme = if (readOnly) highContrastCodeTheme() else darkCodeTheme()
+        if (!readOnly) background = canvas
+        minimap = !readOnly
+        stickyScroll = true
         text {
             families = mono
             fontSize = 15.0

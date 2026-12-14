@@ -6,6 +6,8 @@ import scoop.platform.time.MonotonicTimeSource
 import scoop.surface.*
 import scoop.time.Duration
 import scoop.ui.*
+import scoop.ui.component.ScrollbarPlacement
+import scoop.ui.component.scrollbarBehavior
 import scoop.ui.component.ViewportScrollbars
 import scoop.ui.component.ViewportScrollbarOptions
 import scoop.window.*
@@ -42,11 +44,19 @@ internal class EditorInk(private val props: Props<EditorContents>, scope: Compon
     internal val semantics = scope.semantics(SemanticRole.TextField)
     private fun scrollbarOptions(): ViewportScrollbarOptions = ViewportScrollbarOptions(
         contents.theme, if (editor.options.softWrap) ScrollAxes.Vertical else ScrollAxes.Both,
-        visibility = editor.options.scrollbars, lineStep = editor.options.text.fontSize * 1.45
+        visibility = editor.options.scrollbars, lineStep = editor.options.text.fontSize * 1.45,
+        scrollbarBehavior = if (editor.options.minimap)
+            scrollbarBehavior { placement = ScrollbarPlacement.Gutter }
+        else
+            scrollbarBehavior()
     )
     private var barOptions = scrollbarOptions()
     internal val bars = ViewportScrollbars(scope, viewport, area, Some(semantics)) { barOptions }
     internal val layoutEngine = CodeLayout(this)
+    internal var parents: ParentIndex? = None
+    internal var mapDrag: MinimapDrag? = None
+    internal var mapCache: MinimapCache? = None
+    internal var mapRequest: MinimapRequest? = None
     internal var accepted: EditorFrame? = None
     internal var connection: TextInputConnection? = None
     internal var retiring = false
@@ -90,6 +100,7 @@ internal class EditorInk(private val props: Props<EditorContents>, scope: Compon
         scope.routeChildren(area)
         semantics.bindFocus(Some(focus))
         scope.routeSemanticsChildren(Some(semantics))
+        bars.update()
         bind()
     }
 
@@ -128,6 +139,12 @@ internal class EditorInk(private val props: Props<EditorContents>, scope: Compon
 
     internal fun settingsChanged() {
         if (ended) return
+        if (!editor.options.stickyScroll) {
+            parents?.close()
+            parents = None
+        }
+        cancelMinimap()
+        if (!editor.options.minimap) mapCache = None
         area.textInput = !editor.readOnly
         barOptions = scrollbarOptions()
         bars.update()
@@ -154,9 +171,14 @@ internal class EditorInk(private val props: Props<EditorContents>, scope: Compon
         return if (!ended && matches(frame)) Some(frame) else None
     }
 
-    private fun matches(frame: EditorFrame): Boolean = editor.document.version ==
+    private fun matches(frame: EditorFrame): Boolean = frame.identity ===
+        editor.identity &&
+        editor.document.version ==
         frame.document.version &&
         frame.options.sameLayout(editor.options) &&
+        frame.options.sameNavigation(editor.options) &&
+        frame.parentRevision ==
+        (parents?.revision ?: 0L) &&
         frame.widgets ===
         editor.widgetList.value &&
         frame.scrollRevision ==
@@ -175,17 +197,17 @@ internal class EditorInk(private val props: Props<EditorContents>, scope: Compon
             frame.gutter -
             1.0 ||
             rect.x >=
-            frame.size.width ||
+            frame.viewport.width ||
             rect.y +
             rect.height <=
-            0.0 ||
+            frame.bodyTop ||
             rect.y >=
-            frame.size.height
+            frame.viewport.height
         )
             return None
-        val y = if (rect.y < 0.0) 0.0 else rect.y
-        val bottom = if (rect.y + rect.height > frame.size.height)
-            frame.size.height
+        val y = if (rect.y < frame.bodyTop) frame.bodyTop else rect.y
+        val bottom = if (rect.y + rect.height > frame.viewport.height)
+            frame.viewport.height
         else
             rect.y + rect.height
         return Some(Rect(rect.x, y, rect.width, bottom - y))
@@ -228,14 +250,28 @@ internal class EditorInk(private val props: Props<EditorContents>, scope: Compon
         if (current) frame.options = editor.options
         val caret = if (current) clippedCaret(frame, activePosition(frame)) else None
         area.setCaret(caret, Some(input.state.revision))
-        context.place(area, bounds)
         context.semantics(semantics, bounds)
         viewport.present(context, frame.scroll)
-        drawEditor(context, frame, this)
+        if (frame.options.minimap)
+            context
+                .draw { paint ->
+                    paint.canvas.drawRect(bounds, Paint(color = frame.options.background))
+                }
         context
-            .withState { children ->
-                children.clipRect(bounds);
-                children.children()
+            .withState { local ->
+                // Keep input, caret, child geometry and painting in the same local coordinates.
+                if (frame.left != 0.0) local.translate(frame.left, 0.0)
+                local.place(area, Rect(-frame.left, 0.0, frame.size.width, frame.size.height))
+                local
+                    .withState { body ->
+                        body.clipRect(frame.bodyClip)
+                        drawEditor(body, frame, this)
+                    }
+                if (frame.sticky.size > 0L) local.draw { paint -> paintSticky(paint.canvas, frame) }
+                if (current && frame.minimap?.top != None)
+                    local.draw { paint -> paintMinimap(paint.canvas, frame) }
+                local.clipRect(frame.bodyClip)
+                local.children()
             }
         bars.scene(context, frame.scroll)
         val retained = frame.retain()
@@ -253,6 +289,8 @@ internal class EditorInk(private val props: Props<EditorContents>, scope: Compon
                 ) {
                     accepted?.release()
                     accepted = Some(retained)
+                    mapRequest = None
+                    continueMinimap(retained)
                     owner.refreshMenuStatus()
                     owner.lensStore.presented(this, retained)
                     continueDragAfterFrame()
@@ -291,6 +329,10 @@ internal class EditorInk(private val props: Props<EditorContents>, scope: Compon
     }
     private fun unbind() {
         ended = true
+        parents?.close()
+        parents = None
+        mapCache = None
+        cancelMinimap()
         clearDiagnosticHover()
         finishDrag()
         column = None
@@ -305,7 +347,7 @@ internal class EditorInk(private val props: Props<EditorContents>, scope: Compon
         selection = None
         accepted?.release()
         accepted = None
-        layoutEngine.close()
+        layoutEngine.reset()
         previousVisible = []
     }
     public override fun onUnmount() {

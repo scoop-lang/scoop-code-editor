@@ -52,10 +52,10 @@ internal fun paintRange(
 
 internal fun paintGutter(target: Canvas, frame: EditorFrame, ink: EditorInk) {
     val opt = frame.options
-    val width = if (frame.gutter < frame.size.width) frame.gutter else frame.size.width
+    val width = if (frame.gutter < frame.viewport.width) frame.gutter else frame.viewport.width
     target
         .withState { canvas ->
-            canvas.clipRect(Rect(0.0, 0.0, width, frame.size.height))
+            canvas.clipRect(Rect(0.0, 0.0, width, frame.viewport.height))
             for (row in frame.rows) {
                 val lineStyles = ink.decorationsFor(row.range)
                 when (firstMarker(row, lineStyles)) {
@@ -120,7 +120,7 @@ internal fun paintGutter(target: Canvas, frame: EditorFrame, ink: EditorInk) {
 
 internal fun drawEditor(context: SceneContext, frame: EditorFrame, ink: EditorInk) {
     val opt = frame.options
-    val size = frame.size
+    val size = frame.viewport
     context
         .draw { paint ->
             val canvas = paint.canvas

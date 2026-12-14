@@ -112,7 +112,7 @@ internal fun CodeEditorState.mapViewport(mapping: CodeEditMap) {
     when (reveal) {
         case Some(val r) -> {
             val pos = TextPosition(mapping.map(r.position.byteOffset), r.position.affinity)
-            reveal = Some(RevealRequest(pos, r.center))
+            reveal = Some(RevealRequest(pos, r.center, r.request))
         }
 
         case None -> {}
@@ -135,7 +135,9 @@ internal fun CodeEditorState.mapViewport(mapping: CodeEditMap) {
         }
     }
     val a = previous ?: return
-    val next = Some(ReadingAnchor(mapping.map(a.offset), a.screenY, a.request, a.affinity))
+    val next = Some(
+        ReadingAnchor(mapping.map(a.offset), a.screenY, a.request, a.affinity, a.alignHeader)
+    )
     when (ink) {
         case Some(val view) -> view.layoutEngine.anchor = next
         case None -> pendingReading = next
