@@ -73,11 +73,24 @@ jobs:
           fetch_locked --purpose test
           fetch_locked --examples
           fetch_locked --examples --purpose test
-      - name: Check the editor and build the examples
-        run: |
-          git ls-files -z -- '*.scoop' | xargs -0 "$DRIVER" fmt --check
-          "$DRIVER" check . --tests --release --frozen
-          "$DRIVER" build . --examples --release --frozen
+      - name: Check source formatting
+        run: git ls-files -z -- '*.scoop' | xargs -0 "$DRIVER" fmt --check
+      - name: Check the editor
+        run: '"$DRIVER" check . --tests --release --frozen'
+      - if: runner.os != 'Linux'
+        name: Build the examples
+        run: '"$DRIVER" build . --examples --release --frozen'
+      # Keep the three native builds from competing for memory on the Linux runner.
+      # Separate processes release each compiler's memory before starting the next.
+      - if: runner.os == 'Linux'
+        name: Build Scoop Code
+        run: scoop build . --example demo --release --frozen --jobs 1
+      - if: runner.os == 'Linux'
+        name: Build Playground
+        run: scoop build . --example playground --release --frozen --jobs 1
+      - if: runner.os == 'Linux'
+        name: Build Review
+        run: scoop build . --example review --release --frozen --jobs 1
       - if: runner.os == 'Linux'
         name: Exercise native windows, input and accessibility
         env:
