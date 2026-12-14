@@ -22,17 +22,39 @@ internal fun Path.projectRoot(): Path {
     return candidate
 }
 
-internal fun fileUri(path: Path): String {
+// Path.canonicalize() keeps the Windows extended prefix. LSP uses a drive
+// letter and forward slashes, without the prefix, for both roots and files.
+private val extendedPrefix = "\\\\?\\"
+
+private fun localDrivePath(name: String): String {
+    if (name.charLength >= 3L && name.substring(1L, 3L) == ":/") {
+        val drive = name.getCharAt(0L)
+        if ((drive >= 'A' && drive <= 'Z') || (drive >= 'a' && drive <= 'z')) return name
+    }
+    throw IllegalArgumentException(Some("仅支持本地盘符的绝对路径"))
+}
+
+internal fun fileUri(
+    path: Path,
+    windows: Boolean = operatingSystem == OperatingSystem.Windows
+): String {
     val text = path.decodeUtf8()
-    val name = if (operatingSystem == OperatingSystem.Windows) text.replace('\\', '/') else text
+    val name = if (windows)
+        localDrivePath(text.removePrefix(extendedPrefix).replace('\\', '/'))
+    else
+        text
     val encoded = PercentEncoding.encode(name).replace("%2F", "/").replace("%3A", ":")
     return (if (name.startsWith("/")) "file://" else "file:///") + encoded
 }
 
-internal fun localFile(uri: String): Path {
+internal fun localFile(
+    uri: String,
+    windows: Boolean = operatingSystem == OperatingSystem.Windows
+): Path {
     if (!uri.startsWith("file:///")) throw IllegalArgumentException(Some("仅支持本地文件定义"))
-    val start = if (operatingSystem == OperatingSystem.Windows) 8L else 7L
-    return Path.fromString(PercentEncoding.decodeUtf8(uri.substring(start)))
+    val name = PercentEncoding.decodeUtf8(uri.substring(if (windows) 8L else 7L))
+    return Path
+        .fromString(if (windows) extendedPrefix + localDrivePath(name).replace('/', '\\') else name)
 }
 
 private fun serverCommand(): LspCommand {

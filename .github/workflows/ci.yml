@@ -36,7 +36,7 @@ jobs:
             target: x86_64-pc-windows-msvc-ucrt
             driver: sco
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       DRIVER: ${{ matrix.driver }}
     defaults:

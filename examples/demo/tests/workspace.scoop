@@ -8,6 +8,22 @@ import scoop.ui.editor.*
 @Test
 private class WorkspaceTests {
     @Test
+    fun windowsDrivePathsUseStandardFileUris() {
+        val path = Path.fromString("\\\\?\\D:\\work\\示例 #1.json")
+        val uri = "file:///D:/work/%E7%A4%BA%E4%BE%8B%20%231.json"
+        assertEquals(uri, fileUri(path, windows = true))
+        assertEquals(path, localFile(uri, windows = true))
+        assertEquals("file:///C:/", fileUri(Path.fromString("C:\\"), windows = true))
+        assertEquals(Path.fromString("\\\\?\\C:\\"), localFile("file:///C%3A/", windows = true))
+        assertFailsWith<IllegalArgumentException> {
+            localFile("file://server/share/example.scoop", windows = true)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            localFile("file:////server/share/example.scoop", windows = true)
+        }
+    }
+
+    @Test
     fun nestedSplitsShareEditsButKeepSelectionsAndTabsIndependent() {
         Workspace()
             .use { w ->

@@ -188,7 +188,7 @@ scoop run extensions/scoop.ui.editor.lsp --example language --release
 
 ## 本地验证
 
-宿主需要安装 Scoop 工具链和当前平台的 GUI 组件。2026-12-15 在 macOS arm64 使用 Scoop `0.1.0-alpha.3`（`8efe3a6de`）做本机 Release 验证。通过 127 项 AppKit 回归、3 项 Scoop Code 测试、2 项 Playground 测试、1 项 Review 测试、8 项 TextMate 编辑器适配测试和 15 项 LSP 编辑器适配测试。性能记录包含 15 次原有测量和 36 次视口导航测量。[原生无障碍接口](https://github.com/scoop-lang/scoop/pull/219) · [视口滚动条](https://github.com/scoop-lang/scoop/pull/222) · [跨 Cone 泛型修复](https://github.com/scoop-lang/scoop/pull/225)
+宿主需要安装 Scoop 工具链和当前平台的 GUI 组件。2026-12-15 在 macOS arm64 使用 Scoop `0.1.0-alpha.3`（`8efe3a6de`）做本机 Release 验证。通过 127 项 AppKit 回归、4 项 Scoop Code 测试、2 项 Playground 测试、1 项 Review 测试、8 项 TextMate 编辑器适配测试和 15 项 LSP 编辑器适配测试。性能记录包含 15 次原有测量和 36 次视口导航测量。[原生无障碍接口](https://github.com/scoop-lang/scoop/pull/219) · [视口滚动条](https://github.com/scoop-lang/scoop/pull/222) · [跨 Cone 泛型修复](https://github.com/scoop-lang/scoop/pull/225)
 
 `validation/appkit.sh` 在当前 macOS 桌面会话中以前台应用运行测试，覆盖真实原生输入、拖选、窗口焦点和辅助技术。可按用例或测试容器名称筛选。性能测量比较十万短行和同字节数的单条长行，分别在普通及开启扩展时各启动三个新进程，另有三个独立进程测量差异比较和合并。`navigation` 对比全关、仅小地图、仅吸顶和全开，覆盖短行、长行与嵌套折行。[本机测量结果](docs/PERFORMANCE.md)
 
