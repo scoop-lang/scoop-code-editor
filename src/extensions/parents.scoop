@@ -1,0 +1,152 @@
+package scoop.ui.editor
+
+/** Siblings are disjoint and sorted. Look up one direct child at each sticky slot. */
+internal class FoldParents private constructor(
+    val range: CodeFoldRange,
+    private val ordered: Array<CodeFoldRange>
+) {
+    private val children = ArrayList<FoldParents>()
+    // The gutter can query the same merged ranges, even for deeply nested rows.
+    fun header(line: Long): Boolean {
+        var low = 0L
+        var high = ordered.size
+        while (low < high) {
+            val mid = low + (high - low) / 2L
+            if (ordered[mid].first < line) low = mid + 1L else high = mid
+        }
+        return low < ordered.size && ordered[low].first == line
+    }
+
+    fun child(line: Long): FoldParents? {
+        var low = 0L
+        var high = children.size
+        while (low < high) {
+            val mid = (low + high) / 2L
+            if (children[mid].range.first <= line) low = mid + 1L else high = mid
+        }
+        if (low == 0L) return None
+        val item = children[low - 1L]
+        return if (item.range.last >= line) Some(item) else None
+    }
+    internal companion object {
+        fun build(ranges: Array<CodeFoldRange>, checkpoint: () -> Unit = {}): FoldParents {
+            val root = FoldParents(CodeFoldRange(-1L, Long.MAX_VALUE), ranges)
+            val stack = ArrayList<FoldParents>()
+            stack.add(root)
+            for (r in ranges) {
+                checkpoint()
+                while (stack[stack.size - 1L].range.last < r.first)
+                    stack.removeAt(stack.size - 1L)
+                val parent = stack[stack.size - 1L]
+                // Edits can merge endpoints of ranges that originally were disjoint.
+                if (r.first <= parent.range.first || r.last > parent.range.last) continue
+                val value = FoldParents(r, ranges)
+                parent.children.add(value)
+                stack.add(value)
+            }
+            return root
+        }
+    }
+}
+
+private class ParentScanCancelled : Exception(None)
+
+/** Owned by the mount. All mutations including worker delivery run on the editor thread. */
+internal class ParentIndex(private val ink: EditorInk) : Closeable {
+    private var worker: SnapshotWorker? = None
+    private var version = -1L
+    private var candidates = -1L
+    private var tab = -1L
+    private var result: FoldParents? = None
+    var revision = 0L
+    var builds = 0L
+
+    fun edited(previous: CodeSnapshot, doc: CodeDocument, mapping: CodeEditMap) {
+        if (version ==
+            previous.version &&
+            result?.range !=
+            None &&
+            sameFoldStructure(previous, doc, mapping, tab)
+        ) {
+            version = doc.version
+        } else {
+            worker?.cancel()
+            result = None
+        }
+    }
+
+    fun current(): FoldParents? {
+        val editor = ink.editor
+        val doc = editor.document
+        val folds = editor.folding
+        val tabs = editor.options.tabSize
+        val epoch = folds.candidateRevision
+        if (version == doc.version && tab == tabs && candidates == epoch) return result
+        worker?.cancel()
+        revision += 1L
+        builds += 1L
+        version = doc.version
+        tab = tabs
+        candidates = epoch
+        result = None
+        val base = folds.cachedCandidates(tabs)
+        val manual = folds.manualRanges()
+        val count = base?.size ?: doc.lineCount
+        if (count + manual.size <= 256L && (base?.size != None || doc.byteLength <= 16384L)) {
+            val ranges = base ?: CodeSnapshot(doc.root, doc.version).indentedFoldRanges(tabs)
+            result = Some(FoldParents.build(mergeFoldCandidates(ranges, manual)))
+            return result
+        }
+        val snapshot = doc.snapshot()
+        val scrollRevision = editor.scroll.requestRevision
+        if (worker?.isClosed == None) {
+            val proxy = ink.scope.application.proxy()
+            worker = Some(SnapshotWorker({ run -> proxy.post { _ -> run() } }))
+        }
+        worker!!
+            .submit(
+                { cancelled ->
+                    val check: () -> Unit = { if (cancelled()) throw ParentScanCancelled() }
+                    val ranges = base ?: snapshot.indentedFoldRanges(tabs, check)
+                    val tree = FoldParents.build(mergeFoldCandidates(ranges, manual, check), check)
+                    val publish: () -> Unit = {
+                        if (!ink.ended &&
+                            ink.editor ===
+                            editor &&
+                            doc.version ==
+                            snapshot.version &&
+                            folds.candidateRevision ==
+                            epoch &&
+                            editor.options.tabSize ==
+                            tabs &&
+                            editor.options.stickyScroll
+                        ) {
+                            val protect = scrollRevision ==
+                                editor.scroll.requestRevision &&
+                                !editor.scroll.isAnimating &&
+                                ink.area.isFocusActive &&
+                                !ink.input.composing &&
+                                ink.drag?.unit ==
+                                None &&
+                                ink.mapDrag?.grab ==
+                                None &&
+                                editor.isVisible(editor.selections.primary.cursor)
+                            result = Some(tree)
+                            revision += 1L
+                            if (protect) editor.revealCursor()
+                            ink.scope.requestLayout()
+                        }
+                    }
+                    publish
+                },
+                { error -> throw error }
+            )
+        return None
+    }
+
+    public override fun close() {
+        worker?.close()
+        worker = None
+        result = None
+    }
+}

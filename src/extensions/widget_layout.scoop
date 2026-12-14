@@ -50,18 +50,14 @@ internal class WidgetLayout(
 
     private fun placeChild(frame: EditorFrame, index: Long, rect: Rect) {
         context.placeChild(index, Point(rect.x, rect.y))
-        if (rect.y +
-            rect.height >
-            0.0 &&
-            rect.y <
-            size.height &&
-            rect.x +
-            rect.width >
-            0.0 &&
-            rect.x <
-            size.width
-        )
-            frame.placedWidgets.add(PositionedWidget(items[index], rect))
+        val x = atLeast(0.0, rect.x)
+        val y = atLeast(frame.bodyTop, rect.y)
+        val right = atMost(size.width, rect.x + rect.width)
+        val bottom = atMost(size.height, rect.y + rect.height)
+        if (right > x && bottom > y)
+            frame
+                .placedWidgets
+                .add(PositionedWidget(items[index], Rect(x, y, right - x, bottom - y)))
     }
 
     internal fun place(frame: EditorFrame, index: ItemExtentIndex) {
@@ -104,7 +100,7 @@ internal class WidgetLayout(
                                     i,
                                     Constraints(
                                         maxWidth = Some(body),
-                                        maxHeight = Some(size.height)
+                                        maxHeight = Some(frame.bodyHeight)
                                     )
                                 )
                             val x = if (rect.x + metrics.size.width > size.width)
@@ -120,7 +116,7 @@ internal class WidgetLayout(
                                 i,
                                 Rect(
                                     x,
-                                    if (y > 0.0) y else 0.0,
+                                    atLeast(frame.bodyTop, y),
                                     metrics.size.width,
                                     metrics.size.height
                                 )
@@ -133,7 +129,10 @@ internal class WidgetLayout(
                     val metrics = context
                         .measureChild(
                             i,
-                            Constraints(maxWidth = Some(size.width), maxHeight = Some(size.height))
+                            Constraints(
+                                maxWidth = Some(size.width),
+                                maxHeight = Some(frame.bodyHeight)
+                            )
                         )
                     val x = if (corner ==
                         CodeEditorCorner.TopRight ||
@@ -150,7 +149,7 @@ internal class WidgetLayout(
                     )
                         size.height - metrics.size.height
                     else
-                        0.0
+                        frame.bodyTop
                     placeChild(frame, i, Rect(x, y, metrics.size.width, metrics.size.height))
                 }
             }

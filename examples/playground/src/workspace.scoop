@@ -11,6 +11,8 @@ import scoop.ui.style.Insets
 internal class Playground(private val session: PlaygroundSession, scope: ComponentScope) :
     Component(scope) {
     private var compare by state(false)
+    private var showMap by state(session.primary.options.minimap)
+    private var showParents by state(session.primary.options.stickyScroll)
     private val source = editorPane("palette.scoop", session.primary, false)
     private val comparison = editorPane("只读对照", session.mirror, true)
     private val inspector = component(
@@ -58,6 +60,18 @@ internal class Playground(private val session: PlaygroundSession, scope: Compone
 
     private fun toolbar(showingSource: Boolean): View {
         val s = session
+        val mapEnabled = showMap
+        val parentsEnabled = showParents
+        val toggleMap: () -> Unit = {
+            showMap = !mapEnabled
+            s.primary.updateOptions { minimap = !mapEnabled }
+            s.primary.requestFocus()
+        }
+        val toggleParents: () -> Unit = {
+            showParents = !parentsEnabled
+            s.primary.updateOptions { stickyScroll = !parentsEnabled }
+            s.primary.requestFocus()
+        }
         val switchLabel = if (showingSource) "返回色板" else "对照视图"
         val switchPane: () -> Unit = {
             compare = !compare
@@ -102,6 +116,14 @@ internal class Playground(private val session: PlaygroundSession, scope: Compone
                 }
                 button("查找", { s.primary.find.openPanel() }) {
                     variant = ButtonVariant.Outline;
+                    size = ButtonSize.Sm
+                }
+                button(if (mapEnabled) "✓ 小地图" else "小地图", toggleMap) {
+                    variant = if (mapEnabled) ButtonVariant.Secondary else ButtonVariant.Outline
+                    size = ButtonSize.Sm
+                }
+                button(if (parentsEnabled) "✓ 父级吸顶" else "父级吸顶", toggleParents) {
+                    variant = if (parentsEnabled) ButtonVariant.Secondary else ButtonVariant.Outline
                     size = ButtonSize.Sm
                 }
                 button(switchLabel, switchPane) {

@@ -88,7 +88,10 @@ internal fun EditorInk.event(context: RoutedEventContext, event: InputEvent) {
         when (event) {
             case FocusChanged(val active) -> {
                 editor.breakUndoGroup()
-                if (!active) finishDrag()
+                if (!active) {
+                    cancelMinimap()
+                    finishDrag()
+                }
                 if (!active && input.composing) {
                     input.synchronize(true);
                     projectionChanged = true;
@@ -104,7 +107,12 @@ internal fun EditorInk.event(context: RoutedEventContext, event: InputEvent) {
             }
 
             case TextInput(val value) -> native(value)
-            case Pointer(InputPointerEvent.Cancelled(_, _)) -> finishDrag()
+
+            case Pointer(InputPointerEvent.Cancelled(_, _)) -> {
+                cancelMinimap()
+                finishDrag()
+            }
+
             case Pointer(InputPointerEvent.Left(_)) -> clearDiagnosticHover()
             else -> {}
         }
@@ -121,7 +129,9 @@ internal fun EditorInk.event(context: RoutedEventContext, event: InputEvent) {
             } else {
                 val point = context.localPosition
                 val frame = currentFrame()
-                if (drag?.unit != None && point != None && frame?.rows?.size != None)
+                if (mapDrag?.grab != None && point != None)
+                    dragMap(point!!.y)
+                else if (drag?.unit != None && point != None && frame?.rows?.size != None)
                     updateDrag(point!!, frame!!)
                 finishDrag()
             }
@@ -129,14 +139,22 @@ internal fun EditorInk.event(context: RoutedEventContext, event: InputEvent) {
         }
 
         case Pointer(InputPointerEvent.Moved(_)) ->
-            if (drag?.unit != None) {
+            if (mapDrag?.grab != None) {
+                val point = context.localPosition ?: return
+                dragMap(point.y)
+                context.consume()
+            } else if (drag?.unit != None) {
                 val point = context.localPosition ?: return
                 val frame = currentFrame() ?: return
                 updateDrag(point, frame)
                 context.consume()
             } else
                 when (context.localPosition) {
-                    case Some(val p) -> diagnosticHover(p);
+                    case Some(val p) ->
+                        if (currentFrame()?.inBody(p) == Some(true))
+                            diagnosticHover(p)
+                        else
+                            clearDiagnosticHover()
                     case None -> {}
                 }
         case Pointer(InputPointerEvent.Left(_)) -> clearDiagnosticHover()

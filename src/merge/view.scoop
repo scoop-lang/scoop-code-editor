@@ -25,7 +25,13 @@ private class CandidateView(value: Candidate, model: CodeMergeState, scope: Comp
     private val editor = scope
         .resource { CodeEditorState(CodeDocument(value.text, model.language)) }
     init {
-        editor.options = model.resultEditor.options
+        editor.options = model
+            .resultEditor
+            .options
+            .copy {
+                minimap = false
+                stickyScroll = false
+            }
         editor.readOnly = true
     }
     public override fun render(): View = codeEditor(editor)
@@ -53,7 +59,13 @@ private class MergeEditor(
     init {
         for (editor in [base, ours, theirs]) {
             editor.readOnly = true
-            editor.options = model.inputs.options
+            editor.options = model
+                .inputs
+                .options
+                .copy {
+                    minimap = false
+                    stickyScroll = false
+                }
         }
     }
 

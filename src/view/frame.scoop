@@ -108,6 +108,7 @@ internal class ScreenRow(
 }
 
 internal class EditorFrame(
+    val identity: EditorIdentity,
     val document: CodeSnapshot,
     val inputRevision: Long,
     var options: CodeEditorOptions,
@@ -122,22 +123,42 @@ internal class EditorFrame(
     val scrollRevision: ULong,
     val folds: FoldProjection,
     val foldRevision: Long,
-    val cellWidth: Double = 0.0
+    val cellWidth: Double,
+    val left: Double,
+    val sticky: Array<StickyRow>,
+    val parentRevision: Long,
+    val minimap: MinimapFrame?
 ) {
     private var owners = 1L
     internal val placedWidgets = ArrayList<PositionedWidget>()
     internal val origin: Point get() = scroll.presentationOffset
+    internal val viewport: Size get() = scroll.snapshot.viewport
+    internal val bodyTop: Double
+        get() = if (sticky.size == 0L) 0.0 else sticky[sticky.size - 1L].slot.end
+    internal val bodyHeight: Double get() = viewport.height - bodyTop
+    internal val bodyClip: Rect get() = Rect(0.0, bodyTop, viewport.width, bodyHeight)
+    internal fun inBody(point: Point): Boolean = point.x >=
+        0.0 &&
+        point.x <
+        viewport.width &&
+        point.y >=
+        bodyTop &&
+        point.y <
+        viewport.height
     internal fun retain(): EditorFrame {
         owners += 1L;
         return this
     }
     internal fun release() {
         owners -= 1L
-        if (owners == 0L)
+        if (owners == 0L) {
+            for (title in sticky)
+                title.release()
             for (row in rows) {
                 row.ink.release();
                 row.label?.release()
             }
+        }
     }
     internal fun displayPosition(pos: TextPosition): TextPosition = TextPosition(
         projected?.map(pos.byteOffset) ?: pos.byteOffset,
@@ -219,16 +240,18 @@ internal class EditorFrame(
     }
 
     internal fun visible(): Array<Utf8Range> {
-        if (rows.size == 0L || size.height <= 0.0) return []
+        if (rows.size == 0L || bodyHeight <= 0.0) return []
+        val upper = origin.y + bodyTop
+        val lower = origin.y + viewport.height
         val ranges = ArrayList<Utf8Range>()
         var first = -1L
         var previous = -1L
         var end = 0L
         for (row in rows) {
-            if (row.top + row.height <= origin.y || row.top >= origin.y + size.height) continue
+            if (row.top + row.height <= upper || row.top >= lower) continue
             for (visual in row.ink.layout.lines) {
                 val top = row.top + visual.rect.y
-                if (top + visual.rect.height <= origin.y || top >= origin.y + size.height) continue
+                if (top + visual.rect.height <= upper || top >= lower) continue
                 val a = row.range.start + row.ink.projection.sourceOffset(visual.range.start)
                 if (first >= 0L && row.line > previous + 1L) {
                     ranges

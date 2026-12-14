@@ -80,13 +80,21 @@ def run_case(bundle, probe, directory, index, case, shape=None, mode=None):
 
 def main():
     mode, *filters = sys.argv[1:] or ["test"]
-    if mode not in {"test", "benchmark"} or (mode == "benchmark" and filters):
-        raise SystemExit("Usage: validation/appkit.sh [test [name ...] | benchmark]")
+    if mode not in {"test", "benchmark", "navigation"} or (mode != "test" and filters):
+        raise SystemExit("Usage: validation/appkit.sh [test [name ...] | benchmark | navigation]")
     os.chdir(Path(__file__).resolve().parent.parent)
     binary, cases = compiled_tests()
     selected = []
     for index, case in enumerate(cases):
-        if mode == "benchmark":
+        if mode == "navigation":
+            if case["name"] == "measureNativeNavigation":
+                selected.extend(
+                    (index, case, shape, configuration)
+                    for _ in range(3)
+                    for shape in ("lines", "line", "nested")
+                    for configuration in ("plain", "minimap", "sticky", "both")
+                )
+        elif mode == "benchmark":
             if case["name"] == "measureNativeEditorWorkload":
                 selected.extend(
                     (index, case, shape, configuration)

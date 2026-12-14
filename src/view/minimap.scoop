@@ -1,0 +1,338 @@
+package scoop.ui.editor
+
+import scoop.charset.graphemeBoundaries
+import scoop.charset.unicodeScalarWidth
+import scoop.collections.HashMap
+import scoop.graphics.*
+import scoop.ui.*
+import scoop.ui.component.ItemExtentIndex
+import scoop.window.Utf8Range
+
+internal fun minimapWidth(options: CodeEditorOptions, width: Double, gutter: Double): Double {
+    if (!options.minimap) return 0.0
+    val proposed = atMost(options.minimapWidth, atMost(width / 5.0, width - gutter - 240.0))
+    return if (proposed >= 48.0) proposed else 0.0
+}
+
+// A fraction of a projected row includes its wraps, leading lenses and trailing zones.
+internal fun mapFraction(index: ItemExtentIndex, y: Double): Double {
+    if (y <= 0.0) return 0.0
+    if (y >= index.total) return index.count.toDouble()
+    val i = index.indexAt(y)
+    return i.toDouble() + (y - index.prefix(i)) / index.extent(i)
+}
+
+internal fun mapOffset(index: ItemExtentIndex, fraction: Double): Double {
+    if (fraction <= 0.0) return 0.0
+    if (fraction >= index.count.toDouble()) return index.total
+    val i = fraction.toLong()
+    return index.prefix(i) + (fraction - i.toDouble()) * index.extent(i)
+}
+
+internal struct MinimapTrack(
+    val left: Double,
+    val width: Double,
+    val viewportHeight: Double,
+    val count: Long,
+    val version: Long,
+    val foldRevision: Long,
+    val preview: Long
+) {
+    val height: Double get() = atMost(viewportHeight, atLeast(48.0, 3.0 * count.toDouble()))
+    fun position(q: Double): Double = height * q / count.toDouble()
+    fun fraction(y: Double): Double = atLeast(0.0, atMost(y / height, 1.0)) * count.toDouble()
+    val bands: Long
+        get() {
+            val rounded = height.toLong()
+            val pixels = if (rounded.toDouble() < height) rounded + 1L else rounded
+            if (pixels > 1024L && count > 1024L) return 1024L
+            return if (count < pixels) count else pixels
+        }
+}
+
+internal class MinimapDrag(val grab: Double, val track: MinimapTrack, var lastY: Double)
+
+internal class MinimapRequest(
+    val request: ULong,
+    val track: MinimapTrack,
+    val q: Double,
+    val center: Boolean
+) {
+    fun offset(index: ItemExtentIndex): Double = mapOffset(index, q) -
+        if (center) track.viewportHeight / 2.0 else 0.0
+}
+
+internal struct MinimapRun(val start: Long, val end: Long)
+
+// Share the column rules of LineProjection, without creating text styles or a paragraph.
+internal fun minimapRuns(text: String, tab: Long, limit: Long): Array<MinimapRun> {
+    val runs = ArrayList<MinimapRun>()
+    val boundaries = graphemeBoundaries(text)
+    var cluster = 0L
+    var scalar = 0L
+    var column = 0L
+    var cells = 0L
+    var start = -1L
+    var end = 0L
+    for (ch in text) {
+        if (scalar == boundaries[cluster]) {
+            column += cells
+            if (column >= limit) break
+            cluster += 1L
+            cells = 1L
+            if (ch == ' ' || ch == '\t') {
+                if (start >= 0L && runs.size < 15L) {
+                    runs.add(MinimapRun(start, end))
+                    start = -1L
+                }
+                if (ch == '\t') cells = tab - column % tab
+            } else if (start < 0L) start = column
+        }
+        val size = unicodeScalarWidth(ch).toLong()
+        if (size > cells) cells = size
+        if (ch != ' ' && ch != '\t') end = if (column + cells > limit) limit else column + cells
+        scalar += 1L
+    }
+    if (start >= 0L) runs.add(MinimapRun(start, end))
+    return runs.toArray()
+}
+
+private class MapSample(val length: Long, val runs: Array<MinimapRun>)
+
+/** Reuse only an entire, unmodified old line. Edits touching either boundary are ambiguous. */
+private class PriorSamples(val rows: HashMap<Long, MapSample>, val mapping: CodeEditMap) {
+    fun lookup(range: Utf8Range): MapSample? {
+        val changes = mapping.changes
+        var low = 0L
+        var high = changes.size
+        while (low < high) {
+            val mid = low + (high - low) / 2L
+            if (changes[mid].newRange.start <= range.end) low = mid + 1L else high = mid
+        }
+        var start = range.start
+        if (low > 0L) {
+            val last = changes[low - 1L]
+            if (last.newRange.end >= start) return None
+            start = last.oldRange.end + (start - last.newRange.end)
+        }
+        val sample = rows[start] ?: return None
+        return if (sample.length == range.end - range.start) Some(sample) else None
+    }
+}
+
+internal class MinimapCache(
+    val track: MinimapTrack,
+    val tab: Long,
+    previous: MinimapCache? = None
+) {
+    private val rows = HashMap<Long, MapSample>()
+    private var prior: PriorSamples? = None
+    private var nextVersion = -1L
+    private var edit: CodeEditMap? = None
+    val ready = ArrayList<Array<MinimapRun>>()
+    val complete: Boolean get() = ready.size == track.bands
+    var scheduled = false
+    var bytesRead = 0L
+    var reads = 0L
+    init {
+        if (previous?.nextVersion ==
+            Some(track.version) &&
+            track.preview <
+            0L &&
+            previous!!.tab ==
+            tab &&
+            previous!!.track.width ==
+            track.width
+        ) {
+            prior = Some(PriorSamples(previous!!.rows, previous!!.edit!!))
+        }
+    }
+    fun edited(old: Long, next: Long, mapping: CodeEditMap) {
+        if (old != track.version || track.preview >= 0L) return
+        nextVersion = next
+        edit = Some(mapping)
+    }
+    fun more(doc: CodeSnapshot, folds: FoldProjection) {
+        val count = track.bands
+        var budget = 64L
+        while (ready.size < count && budget > 0L) {
+            val visual = ((ready.size.toDouble() + 0.5) * folds.count.toDouble() / count.toDouble())
+                .toLong()
+            val r = doc.lineRange(folds.line(visual))
+            val old = if (prior?.rows?.size != None) prior!!.lookup(r) else None
+            val sample = when (old) {
+                case Some(val existing) -> existing
+
+                case None -> {
+                    val prefix = doc.prefixOf(r, 512L)
+                    bytesRead += prefix.end - prefix.start
+                    reads += 1L
+                    budget -= 1L
+                    MapSample(
+                        r.end - r.start,
+                        minimapRuns(doc.read(prefix), tab, (track.width - 6.0).toLong())
+                    )
+                }
+            }
+            rows.put(r.start, sample)
+            ready.add(sample.runs)
+        }
+        if (complete) prior = None
+    }
+}
+
+internal class MinimapFrame(
+    val cache: MinimapCache,
+    val top: Double,
+    val bottom: Double,
+    val scrollable: Boolean
+) {
+    val track: MinimapTrack get() = cache.track
+    fun grabs(y: Double): Boolean {
+        val size = atMost(track.height, atLeast(16.0, bottom - top))
+        val start = atLeast(0.0, atMost((top + bottom - size) / 2.0, track.height - size))
+        return y >= start && y <= start + size
+    }
+}
+
+internal fun EditorInk.buildMinimap(
+    track: MinimapTrack?,
+    doc: CodeSnapshot,
+    folds: FoldProjection,
+    index: ItemExtentIndex,
+    scroll: ScrollLayout
+): MinimapFrame? {
+    val area = track ?: return None
+    val tab = editor.options.tabSize
+    if (mapCache?.track != track || mapCache?.tab != Some(tab)) {
+        val cache = MinimapCache(area, tab, mapCache)
+        cache.more(doc, folds)
+        mapCache = Some(cache)
+    }
+    val y = scroll.snapshot.offset.y
+    return Some(
+        MinimapFrame(
+            mapCache!!, area.position(mapFraction(index, y)),
+            area.position(mapFraction(index, y + area.viewportHeight)), scroll.snapshot.maximum.y >
+                0.0
+        )
+    )
+}
+
+// Continue only a cache that was presented. A late post cannot write into a replacement binding.
+internal fun EditorInk.continueMinimap(frame: EditorFrame) {
+    val cache = frame.minimap?.cache ?: return
+    if (cache.complete || cache.scheduled) return
+    cache.scheduled = true
+    scope
+        .application
+        .proxy()
+        .post { _ ->
+            cache.scheduled = false
+            val current = currentFrame()
+            if (current?.rows?.size != None && mapCache?.track != None && mapCache!! === cache) {
+                cache.more(current!!.document, current!!.folds)
+                scope.requestFrame()
+            }
+        }
+}
+
+internal fun EditorInk.cancelMinimap() {
+    mapRequest = None
+    mapDrag = None
+}
+
+private fun EditorInk.scrollMap(track: MinimapTrack, q: Double, center: Boolean) {
+    val id = editor.scroll.beginLayoutRequest(ScrollOrigin.User)
+    editor.reveal = None
+    layoutEngine.anchor = None
+    mapRequest = Some(MinimapRequest(id, track, q, center))
+    scope.requestLayout()
+}
+
+internal fun EditorInk.pressMap(map: MinimapFrame, point: Point) {
+    val t = map.track
+    if (!map.scrollable ||
+        point.x <
+        t.left ||
+        point.x >=
+        t.left +
+        t.width ||
+        point.y <
+        0.0 ||
+        point.y >
+        t.height
+    )
+        return
+    finishDrag()
+    val q = t.fraction(point.y)
+    if (map.grabs(point.y))
+        mapDrag = Some(MinimapDrag(q - t.fraction(map.top), t, point.y))
+    else
+        scrollMap(t, q, true)
+}
+
+internal fun EditorInk.dragMap(y: Double) {
+    val active = mapDrag ?: return
+    if (y == active.lastY) return
+    active.lastY = y
+    val t = active.track
+    if (editor.folding.revision !=
+        t.foldRevision ||
+        editor.document.version !=
+        t.version ||
+        (if (input.composing) input.state.revision else -1L) !=
+        t.preview
+    ) {
+        cancelMinimap()
+        return
+    }
+    val q = if (y <= 0.0)
+        0.0
+    else if (y >= t.height) t.count.toDouble() else t.fraction(y) - active.grab
+    scrollMap(t, q, false)
+}
+
+internal fun EditorInk.paintMinimap(canvas: Canvas, frame: EditorFrame) {
+    val map = frame.minimap ?: return
+    val t = map.track
+    val opt = frame.options
+    val step = t.height / t.bands.toDouble()
+    val h = atMost(2.0, atLeast(1.0, step * 0.72))
+    val tint = Paint(color = opt.text.color.withAlpha(0.42))
+    val rows = map.cache.ready
+    canvas
+        .withState { layer ->
+            layer.clipRect(Rect(t.left, 0.0, t.width, t.height))
+            for (i in 0L..<rows.size) {
+                val y = step * (i.toDouble() + 0.5) - h / 2.0
+                for (run in rows[i]) {
+                    layer
+                        .drawRect(
+                            Rect(
+                                t.left + 3.0 + run.start.toDouble(),
+                                y,
+                                (run.end - run.start).toDouble(),
+                                h
+                            ),
+                            tint
+                        )
+                }
+            }
+            val caret = frame.document.positionAt(activePosition(frame).byteOffset).line
+            val mark = t.position(frame.folds.index(caret).toDouble() + 0.5)
+            layer.drawRect(Rect(t.left, mark - 0.75, t.width, 1.5), Paint(color = opt.caret))
+            val edge = Paint(color = opt.gutter)
+            val top = atMost(map.top, atLeast(0.0, t.height - 1.0))
+            val height = atLeast(1.0, map.bottom - top)
+            layer
+                .drawRect(
+                    Rect(t.left, top, t.width, height),
+                    Paint(color = opt.selection.withAlpha(0.28))
+                )
+            layer.drawRect(Rect(t.left, top, t.width, 1.0), edge)
+            layer.drawRect(Rect(t.left, top + height - 1.0, t.width, 1.0), edge)
+            layer.drawRect(Rect(t.left, top, 1.0, height), edge)
+            layer.drawRect(Rect(t.left + t.width - 1.0, top, 1.0, height), edge)
+        }
+}

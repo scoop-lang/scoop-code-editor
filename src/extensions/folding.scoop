@@ -2,6 +2,7 @@ package scoop.ui.editor
 
 import scoop.collections.HashMap
 import scoop.graphics.text.TextPosition
+import scoop.window.Utf8Range
 
 public class CodeFolding internal constructor(private val editor: CodeEditorState) {
     private val doc: CodeDocument get() = editor.document
@@ -12,6 +13,8 @@ public class CodeFolding internal constructor(private val editor: CodeEditorStat
     private var tabSize = -1L
     private var automatic: Array<CodeFoldRange> = []
     internal var revision = 0L
+    // Opening or closing the same ranges does not change the parent hierarchy.
+    internal var candidateRevision = 0L
 
     public fun collapsedRanges(): Array<CodeFoldRange> = sortedFolds(
         Array<CodeFoldRange>(closedRanges.size) { i -> closedRanges[i].lines(doc) }
@@ -29,6 +32,7 @@ public class CodeFolding internal constructor(private val editor: CodeEditorStat
         }
     }
     internal fun candidatesChanged() {
+        candidateRevision += 1L
         if (closedRanges.size > 0L) {
             val bounds = HashMap<Long, Long>()
             for (r in candidates())
@@ -108,42 +112,25 @@ public class CodeFolding internal constructor(private val editor: CodeEditorStat
         return doc.indentHeader(line, editor.options.tabSize)
     }
 
-    private fun candidates(): Array<CodeFoldRange> {
-        val byHeader = HashMap<Long, CodeFoldRange>()
-        if (doc.providedFolds.size > 0L) {
-            for (f in doc.providedFolds) {
-                val r = f.lines(doc);
-                byHeader[r.first] = r
-            }
-        } else {
-            if (indentVersion != doc.version || tabSize != editor.options.tabSize) {
-                automatic = doc.indentedFoldRanges(editor.options.tabSize)
-                indentVersion = doc.version
-                tabSize = editor.options.tabSize
-            }
-            for (r in automatic)
-                byHeader[r.first] = r
-        }
-        val manualLines = manualRanges()
-        if (manualLines.size > 0L) {
-            val removed = ArrayList<Long>()
-            for (entry in byHeader)
-                for (m in manualLines) {
-                    if (crossing(entry.value, m)) {
-                        removed.add(entry.key);
-                        break
-                    }
+    internal fun cachedCandidates(tab: Long): Array<CodeFoldRange>? {
+        if (doc.providedFolds.size > 0L)
+            return Some(
+                Array<CodeFoldRange>(doc.providedFolds.size) { i ->
+                    doc.providedFolds[i].lines(doc)
                 }
-            for (header in removed)
-                byHeader.remove(header)
-            for (m in manualLines)
-                byHeader.put(m.first, m)
-        }
+            )
+        if (indentVersion == doc.version && tabSize == tab) return Some(automatic)
+        return None
+    }
 
-        val ranges = ArrayList<CodeFoldRange>()
-        for (entry in byHeader)
-            ranges.add(entry.value)
-        return sortedFolds(ranges)
+    private fun candidates(): Array<CodeFoldRange> {
+        val tab = editor.options.tabSize
+        val existing = cachedCandidates(tab)
+        if (existing?.size != None) return mergeFoldCandidates(existing!!, manualRanges())
+        automatic = CodeSnapshot(doc.root, doc.version).indentedFoldRanges(tab)
+        indentVersion = doc.version
+        tabSize = tab
+        return mergeFoldCandidates(automatic, manualRanges())
     }
 
     private fun atOrInside(line: Long, ranges: List<CodeFoldRange>): CodeFoldRange? {
@@ -245,11 +232,6 @@ public class CodeFolding internal constructor(private val editor: CodeEditorStat
         closedRanges.clear()
         invalidate()
     }
-    private fun crossing(a: CodeFoldRange, b: CodeFoldRange): Boolean = (
-        a.first < b.first && b.first <= a.last && a.last < b.last
-    ) ||
-        (b.first < a.first && a.first <= b.last && b.last < a.last)
-
     private fun removeConflicts(items: ArrayList<FoldAnchor>, range: CodeFoldRange) {
         var i = items.size
         while (i > 0L) {
@@ -260,6 +242,7 @@ public class CodeFolding internal constructor(private val editor: CodeEditorStat
     }
     public fun addManual(r: CodeFoldRange, collapsed: Boolean = true) {
         val f = doc.foldAnchor(r)
+        candidateRevision += 1L
         removeConflicts(manual, r)
         removeConflicts(closedRanges, r)
         manual.add(f)
@@ -267,6 +250,7 @@ public class CodeFolding internal constructor(private val editor: CodeEditorStat
     }
     public fun removeManual(line: Long): Boolean {
         val r = atOrInside(line, manualRanges()) ?: return false
+        candidateRevision += 1L
         var i = manual.size
         while (i > 0L) {
             i -= 1L;
@@ -294,6 +278,7 @@ public class CodeFolding internal constructor(private val editor: CodeEditorStat
         if (changed) invalidate()
     }
     internal fun restore(manuals: Array<CodeFoldRange>, collapsed: Array<CodeFoldRange>) {
+        candidateRevision += 1L
         manual.clear()
         closedRanges.clear()
         for (r in manuals)
@@ -303,4 +288,84 @@ public class CodeFolding internal constructor(private val editor: CodeEditorStat
             if (r.first >= 0L && r.last < doc.lineCount && r.first < r.last) collapse(r)
         invalidate()
     }
+}
+
+private fun crossing(a: CodeFoldRange, b: CodeFoldRange): Boolean = (
+    a.first < b.first && b.first <= a.last && a.last < b.last
+) ||
+    (b.first < a.first && a.first <= b.last && b.last < a.last)
+
+// A manual fold overrides the same header and any crossing automatic ranges.
+internal fun mergeFoldCandidates(
+    base: Array<CodeFoldRange>,
+    manual: Array<CodeFoldRange>,
+    checkpoint: () -> Unit = {}
+): Array<CodeFoldRange> {
+    if (manual.size == 0L) {
+        var ordered = true
+        for (i in 1L..<base.size) {
+            if (i % 256L == 0L) checkpoint()
+            if (base[i - 1L].first >= base[i].first) ordered = false
+        }
+        if (ordered) return base
+    }
+    val byHeader = HashMap<Long, CodeFoldRange>()
+    for (range in base) {
+        checkpoint()
+        var keep = true
+        for (m in manual) {
+            if (m.first > range.last) break
+            if (crossing(range, m)) {
+                keep = false
+                break
+            }
+        }
+        if (keep) byHeader[range.first] = range
+    }
+    for (r in manual)
+        byHeader[r.first] = r
+    val ranges = ArrayList<CodeFoldRange>()
+    for (entry in byHeader)
+        ranges.add(entry.value)
+    return sortedFolds(ranges)
+}
+
+/** Ordinary typing within a nonblank line leaves both the indent tree and fold endpoints intact. */
+internal fun sameFoldStructure(
+    old: CodeSnapshot,
+    doc: CodeDocument,
+    changes: CodeEditMap,
+    tab: Long
+): Boolean {
+    if (old.lineCount != doc.lineCount || changes.changes.size > 128L) return false
+    for (c in changes.changes) {
+        val line = old.positionAt(c.oldRange.start).line
+        if (doc.positionAt(c.newRange.start).line != line) return false
+        val a = old.lineRange(line)
+        val b = doc.lineRange(line)
+        if (c.oldRange.end > a.end || c.newRange.end > b.end) return false
+        if (a.end - a.start > 4096L || b.end - b.start > 4096L) {
+            // A bounded prefix is sufficient when the edit is after the first non-space.
+            var at = a.start
+            while (at < c.oldRange.start && at < a.start + 256L) {
+                val ch = treeByte(old.root, at).toInt()
+                if (ch != 32 && ch != 9) break
+                at += 1L
+            }
+            if (at >= c.oldRange.start || at == a.start + 256L) return false
+        } else {
+            var end = a.start
+            while (end < a.end) {
+                val ch = treeByte(old.root, end).toInt()
+                if (ch != 32 && ch != 9) break
+                end += 1L
+            }
+            val before = if (end == a.end)
+                -1L
+            else
+                indentColumns(old.read(Utf8Range(a.start, end)), tab)
+            if (before != doc.indentLevel(line, tab)) return false
+        }
+    }
+    return true
 }

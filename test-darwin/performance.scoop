@@ -391,3 +391,166 @@ private class PerformanceRoot(val editor: CodeEditorState, scope: ComponentScope
     Component(scope) {
     public override fun render(): View = codeEditor(editor)
 }
+
+@Test
+private class NavigationPerformanceTests {
+    @Ignore("Run validation/appkit.sh navigation on macOS")
+    @Test(useProcess = true)
+    fun measureNativeNavigation() {
+        val shape = environmentVariable("SCOOP_EDITOR_BENCH_SHAPE")!!.decodeUtf8()
+        val mode = environmentVariable("SCOOP_EDITOR_BENCH_MODE")!!.decodeUtf8()
+        val text = when (shape) {
+            case "lines" -> "ab\n".repeat(99999L) + "ab"
+            case "line" -> "ab ".repeat(99999L) + "ab"
+
+            else -> {
+                val wrapped = "            " + "wrapped source ".repeat(12L) + "\n"
+                ("root\n    member\n        block\n" + wrapped.repeat(17L)).repeat(300L)
+            }
+        }
+        val editor = CodeEditorState(CodeDocument(text))
+        editor
+            .updateOptions {
+                softWrap = shape == "nested"
+                minimap = mode == "minimap" || mode == "both"
+                stickyScroll = mode == "sticky" || mode == "both"
+            }
+        withEditorProbe("scoop_editor_appkit_measure") { native ->
+            val probe = NavigationMeasurements(EditorMeasurements(shape, mode, native), editor)
+            UiHost(
+                onRootError = { _, e -> throw e },
+                handler = { host, app, e -> probe.event(host, app, e) }
+            )
+                .use { host -> Application().run(host) }
+            assertTrue(probe.finished)
+        }
+        editor.close()
+    }
+}
+
+private class NavigationMeasurements(val run: EditorMeasurements, val editor: CodeEditorState) {
+    private var stamp = MonotonicTimeSource.now()
+    private val deadline = stamp + Duration.seconds(120L)
+    private var stage = 0
+    private var queued = false
+    private var reads = 0L
+    private var builds = 0L
+    private var titles = 0L
+    var finished = false
+
+    fun event(host: UiHost, app: ActiveApplication, event: ApplicationEvent) {
+        when (event) {
+            case Resumed -> {
+                val window = app
+                    .createWindow(
+                        windowAttributes {
+                            title = "Editor navigation measurements"
+                            size = LogicalSize(640.0, 350.0)
+                        }
+                    )
+                stamp = MonotonicTimeSource.now()
+                host.attach(window, { scope -> PerformanceRoot(editor, scope) })
+                app.setControlFlow(ControlFlow.WaitUntil(deadline))
+            }
+
+            case NewEvents(StartCause.Deadline) ->
+                fail(Some(f"navigation measurement stalled at ${stage}"))
+
+            case AboutToWait -> {
+                if (queued || finished) return
+                val ink = editor.mounted ?: return
+                if (ink.currentFrame()?.rows?.size == None) return
+                if (stage ==
+                    1 &&
+                    (
+                        ink.mapCache?.complete ==
+                            Some(false) ||
+                            (editor.options.stickyScroll && ink.parents!!.current()?.range == None)
+                    )
+                )
+                    return
+                queued = true
+                app
+                    .proxy()
+                    .post { active ->
+                        queued = false
+                        val current = ink.currentFrame() ?: return@post
+                        advance(active, ink, current)
+                    }
+            }
+
+            else -> {}
+        }
+    }
+
+    private fun advance(app: ActiveApplication, ink: EditorInk, frame: EditorFrame) {
+        if (stage == 0) {
+            run.report("first-frame", stamp)
+            stage = 1
+            return
+        }
+        if (stage == 1) {
+            run.report("ready", stamp, ink.mapCache?.bytesRead ?: 0L)
+            reads = ink.mapCache?.reads ?: 0L
+            builds = ink.parents?.builds ?: 0L
+            stamp = MonotonicTimeSource.now()
+        }
+        if (stage >= 1 && stage <= 40) {
+            if (frame.sticky.size > titles) titles = frame.sticky.size
+            assertTrue(titles <= editor.options.stickyScrollMaxLines)
+            assertEquals(reads, ink.mapCache?.reads ?: 0L)
+            assertEquals(builds, ink.parents?.builds ?: 0L)
+        }
+        if (stage >= 1 && stage <= 20) {
+            val distance = stage.toDouble() * 48.0
+            editor
+                .scroll
+                .scrollTo(if (run.shape == "line") Point(distance, 0.0) else Point(0.0, distance))
+        } else if (stage >= 21 && stage <= 40) {
+            val map = frame.minimap
+            if (stage == 21) {
+                run.report("scroll-20", stamp)
+                if (map?.scrollable == Some(true)) {
+                    ink
+                        .pressMap(
+                            map!!,
+                            Point(map!!.track.left + 5.0, (map!!.top + map!!.bottom) * 0.5)
+                        )
+                    assertTrue(ink.mapDrag?.grab != None)
+                    stamp = MonotonicTimeSource.now()
+                } else
+                    stage = 41
+            }
+            if (stage <= 40) ink.dragMap(map!!.track.height * (stage - 20).toDouble() / 22.0)
+        }
+        if (stage == 41) {
+            if (ink.mapDrag?.grab != None) {
+                ink.finishDrag()
+                run.report("drag-20", stamp)
+            }
+            println(
+                f"NAV ${run.shape} ${run.mode} samples=${reads} builds=${builds} titles=${titles}"
+            )
+            val range = editor.document.lineRange(0L)
+            editor.setSelections([CodeSelection.caret(range.end)])
+            stamp = MonotonicTimeSource.now()
+            assertEquals(CodeEditResult.Applied, editor.typeText("x"))
+            editor.revealCursor()
+        } else if (stage == 42) {
+            run.report("type-present", stamp, ink.mapCache?.bytesRead ?: 0L)
+            assertEquals(builds, ink.parents?.builds ?: 0L)
+            if (run.shape == "line") {
+                finished = true
+                app.requestExit()
+                return
+            }
+            stamp = MonotonicTimeSource.now()
+            editor.folding.addManual(CodeFoldRange(0L, 20L))
+        } else if (stage == 43) {
+            run.report("fold-present", stamp)
+            finished = true
+            app.requestExit()
+        }
+        stage += 1
+    }
+}

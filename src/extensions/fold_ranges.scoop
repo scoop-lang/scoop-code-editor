@@ -74,7 +74,7 @@ public fun CodeDocument.setFoldingRanges(
     return true
 }
 
-private class IndentedHeader(val line: Long, val indent: Long)
+private class IndentedHeader(val index: Long, val indent: Long)
 
 internal fun CodeDocument.indentLevel(line: Long, tab: Long): Long {
     val indent = indentRange(line)
@@ -94,25 +94,58 @@ internal fun CodeDocument.indentHeader(line: Long, tab: Long): Boolean {
     return false
 }
 
-internal fun CodeDocument.indentedFoldRanges(tab: Long): Array<CodeFoldRange> {
-    val headers = ArrayList<IndentedHeader>()
-    val ranges = ArrayList<CodeFoldRange>()
-    var previous = -1L
-    var lastIndent = -1L
-    for (line in 0L..<lineCount) {
-        val depth = indentLevel(line, tab)
-        if (depth < 0L) continue
-        while (headers.size > 0L && depth <= headers[headers.size - 1L].indent) {
-            val h = headers.removeAt(headers.size - 1L)
-            ranges.add(CodeFoldRange(h.line, previous))
+// Scan immutable chunks once. CRLF, a run of spaces and a tab stop can all cross a piece.
+private class IndentScan(val tab: Long) {
+    private val headers = ArrayList<IndentedHeader>()
+    private val ranges = ArrayList<CodeFoldRange>()
+    private var previous = -1L
+    private var lastIndent = -1L
+    private var line = 0L
+    private var depth = 0L
+    private var cr = false
+    fun accept(part: String) {
+        for (c in part) {
+            if (c == '\r' || c == '\n') {
+                if (c != '\n' || !cr) line += 1L
+                depth = 0L
+                cr = c == '\r'
+                continue
+            }
+            cr = false
+            if (depth < 0L) continue
+            if (c == ' ' || c == '\t') {
+                depth += if (c == ' ') 1L else tab - depth % tab
+                continue
+            }
+            while (headers.size > 0L && depth <= headers[headers.size - 1L].indent) {
+                val h = headers.removeAt(headers.size - 1L)
+                ranges[h.index] = CodeFoldRange(ranges[h.index].first, previous)
+            }
+            if (previous >= 0L && depth > lastIndent) {
+                headers.add(IndentedHeader(ranges.size, lastIndent))
+                ranges.add(CodeFoldRange(previous, line))
+            }
+            previous = line
+            lastIndent = depth
+            depth = -1L
         }
-        if (previous >= 0L && depth > lastIndent) headers.add(IndentedHeader(previous, lastIndent))
-        previous = line
-        lastIndent = depth
     }
-    for (h in headers)
-        ranges.add(CodeFoldRange(h.line, previous))
-    return sortedFolds(ranges)
+    fun finish(): Array<CodeFoldRange> {
+        for (h in headers)
+            ranges[h.index] = CodeFoldRange(ranges[h.index].first, previous)
+        return ranges.toArray()
+    }
+}
+
+internal fun CodeSnapshot.indentedFoldRanges(tab: Long, checkpoint: () -> Unit = {}): Array<
+    CodeFoldRange
+> {
+    val scan = IndentScan(tab)
+    forEachChunk { part ->
+        checkpoint()
+        scan.accept(part)
+    }
+    return scan.finish()
 }
 
 private class HiddenFold(val header: Long, val last: Long, val before: Long) {

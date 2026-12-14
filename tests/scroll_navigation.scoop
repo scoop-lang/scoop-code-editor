@@ -1,0 +1,163 @@
+package scoop.ui.editor
+
+import scoop.test.*
+import scoop.text.repeat
+import scoop.ui.component.*
+import scoop.window.Utf8Range
+
+@Test
+private class ScrollNavigationTests {
+    @Test
+    fun independentOptionsValidateBeforePublishingAndRespectTextWidth() {
+        val e = CodeEditorState(CodeDocument(""))
+        val defaults = e.options
+        assertFalse(defaults.minimap || defaults.stickyScroll)
+        assertEquals(88.0, defaults.minimapWidth)
+        assertEquals(3L, defaults.stickyScrollMaxLines)
+        assertEquals(0.0, minimapWidth(defaults, 800.0, 40.0))
+        for (limit in [0L, 11L]) {
+            assertFailsWith<IllegalArgumentException> {
+                e
+                    .updateOptions {
+                        stickyScroll = true;
+                        stickyScrollMaxLines = limit
+                    }
+            }
+        }
+        for (width in [-1.0, 0.0, Double.NaN, Double.POSITIVE_INFINITY]) {
+            assertFailsWith<IllegalArgumentException> { e.updateOptions { minimapWidth = width } }
+        }
+        assertTrue(defaults === e.options)
+        e
+            .updateOptions {
+                minimap = true;
+                stickyScrollMaxLines = 10L
+            }
+        val opt = e.options.copy { stickyScroll = true }
+        assertTrue(opt.minimap && opt.stickyScroll && !e.options.stickyScroll)
+        assertEquals(10L, opt.stickyScrollMaxLines)
+        assertEquals(0.0, minimapWidth(opt, 327.0, 40.0))
+        assertEquals(48.0, minimapWidth(opt, 328.0, 40.0))
+        assertEquals(80.0, minimapWidth(opt, 400.0, 40.0))
+        assertEquals(88.0, minimapWidth(opt, 800.0, 40.0))
+    }
+
+    @Test
+    fun trackAndDragUseFractionalRowsIncludingZonesAndWrappedText() {
+        val index = ItemExtentIndex(4L, ItemExtent.Variable(20.0))
+        index.record(1L, 60.0)
+        val t = MinimapTrack(350.0, 68.0, 40.0, 4L, 0L, 0L, -1L)
+        assertEquals(15.0, t.position(mapFraction(index, 50.0)))
+        assertEquals(25.0, t.position(mapFraction(index, 90.0)))
+        assertEquals(80.0, mapOffset(index, t.fraction(20.0)))
+        assertEquals(60.0, MinimapRequest(1UL, t, 2.0, true).offset(index))
+        assertEquals(0.0, mapFraction(index, -10.0))
+        assertEquals(4.0, mapFraction(index, 200.0))
+        assertEquals(120.0, mapOffset(index, 4.0))
+        val frame = MinimapFrame(MinimapCache(t, 4L), 19.5, 20.5, true)
+        assertTrue(frame.grabs(12.0) && frame.grabs(28.0))
+        assertFalse(frame.grabs(28.1))
+        assertTrue(MinimapFrame(frame.cache, 0.0, 0.2, true).grabs(15.9))
+        assertTrue(MinimapFrame(frame.cache, 39.8, 40.0, true).grabs(24.1))
+        val heights = ItemExtentIndex(1009L, ItemExtent.Variable(21.3))
+        for (i in 0L..<heights.count)
+            heights.record(i, 1.5 + ((i * 1307L + 137L) % 193L).toDouble())
+        for (i in 0L..3000L) {
+            val y = heights.total * i.toDouble() / 3000.0
+            val roundTrip = mapOffset(heights, mapFraction(heights, y))
+            assertTrue(roundTrip > y - 0.00001 && roundTrip < y + 0.00001)
+        }
+    }
+
+    @Test
+    fun samplesAreBoundedOnScalarAndGraphemeBoundaries() {
+        val runs = minimapRuns("\t中 é  ok", 4L, 12L)
+        assertEquals(3L, runs.size)
+        assertEquals(MinimapRun(4L, 6L), runs[0L])
+        assertEquals(MinimapRun(7L, 8L), runs[1L])
+        assertEquals(MinimapRun(10L, 12L), runs[2L])
+        val many = minimapRuns("x ".repeat(100L), 4L, 80L)
+        assertEquals(16L, many.size)
+        assertEquals(MinimapRun(30L, 79L), many[15L])
+        val long = CodeDocument("a".repeat(511L) + "🌊".repeat(75000L)).snapshot()
+        val single = MinimapCache(MinimapTrack(360.0, 88.0, 500.0, 1L, 0L, 0L, -1L), 4L)
+        single.more(long, FoldProjection(1L, []))
+        assertEquals(48.0, single.track.height)
+        assertEquals(511L, single.bytesRead)
+        assertTrue(single.complete)
+        val doc = CodeDocument("line\n".repeat(10000L)).snapshot()
+        val cache = MinimapCache(MinimapTrack(500.0, 88.0, 2100.0, doc.lineCount, 0L, 0L, -1L), 4L)
+        val folds = FoldProjection(doc.lineCount, [])
+        cache.more(doc, folds)
+        assertEquals(64L, cache.reads)
+        while (!cache.complete)
+            cache.more(doc, folds)
+        assertEquals(1024L, cache.reads)
+        assertEquals(4096L, cache.bytesRead)
+        val empty = CodeDocument("").snapshot()
+        val blank = MinimapCache(single.track, 4L)
+        blank.more(empty, FoldProjection(1L, []))
+        assertEquals(0L, blank.ready[0L].size)
+    }
+
+    @Test
+    fun reusesOnlyUntouchedMappedRowsAndSamplesFoldHeadersOnce() {
+        val doc = CodeDocument("a\nbb\nccc\nd\n")
+        val t = MinimapTrack(400.0, 88.0, 400.0, 4L, 0L, 0L, -1L)
+        val cache = MinimapCache(t, 4L)
+        val folds = FoldProjection(5L, [CodeFoldRange(1L, 2L)])
+        cache.more(doc.snapshot(), folds)
+        assertEquals(4L, cache.reads)
+        assertEquals(4L, cache.bytesRead)
+        val previous = doc.snapshot()
+        doc
+            .onChange { c ->
+                cache.edited(c.oldVersion, c.version, c.mapping)
+                assertTrue(sameFoldStructure(previous, doc, c.mapping, 4L))
+            }
+        doc.applyEdits(0L, [CodeEdit(Utf8Range(2L, 4L), "longer")])
+        val next = MinimapCache(MinimapTrack(400.0, 88.0, 400.0, 4L, 1L, 1L, -1L), 4L, Some(cache))
+        next.more(doc.snapshot(), folds)
+        assertEquals(1L, next.reads)
+        assertEquals(6L, next.bytesRead)
+        assertEquals(6L, next.ready[1L][0L].end)
+        assertEquals(0L, next.ready[3L].size)
+    }
+
+    @Test
+    fun directParentsMatchLinearSearchIncludingSharedEndsAndManualOverrides() {
+        val automatic = Array<CodeFoldRange>(120L) { i -> CodeFoldRange(i * 4L, i * 4L + 3L) }
+        val manual = [CodeFoldRange(0L, 2L), CodeFoldRange(6L, 11L), CodeFoldRange(13L, 15L)]
+        val ranges = mergeFoldCandidates(automatic, manual)
+        val root = FoldParents.build(ranges)
+        assertTrue(root.header(6L) && root.header(8L))
+        assertFalse(root.header(4L))
+        for (line in 0L..481L) {
+            var node = root
+            for (r in ranges) {
+                if (r.first <= line && line <= r.last) {
+                    node = node.child(line)!!
+                    assertEquals(r, node.range)
+                }
+            }
+            assertTrue(node.child(line)?.range == None)
+        }
+        assertEquals(Some(CodeFoldRange(0L, 2L)), root.child(2L)?.range)
+        assertTrue(root.child(5L)?.range == None)
+        assertEquals(Some(CodeFoldRange(8L, 11L)), root.child(11L)!!.child(11L)?.range)
+        assertEquals(StickySlot(40.0, 30.0, 50.0), stickySlot(40.0, 20.0, 50.0))
+        assertEquals(StickySlot(40.0, 40.0, 60.0), stickySlot(40.0, 20.0, 60.0))
+    }
+
+    @Test
+    fun snapshotIndentScanSkipsBlanksAndRespectsTabsAndSplitCrLf() {
+        val doc = CodeDocument(
+            "x".repeat(4095L) + "\r\n\tchild\r\n\t \tleaf\r\n\t\r\n    peer\rnext\n  end\n"
+        )
+        val result = doc.snapshot().indentedFoldRanges(4L)
+        assertEquals(3L, result.size)
+        assertEquals(CodeFoldRange(0L, 4L), result[0L])
+        assertEquals(CodeFoldRange(1L, 2L), result[1L])
+        assertEquals(CodeFoldRange(5L, 6L), result[2L])
+    }
+}

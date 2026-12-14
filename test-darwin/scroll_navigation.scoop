@@ -1,0 +1,401 @@
+package scoop.ui.editor
+
+import scoop.graphics.*
+import scoop.graphics.text.TextPosition
+import scoop.platform.time.MonotonicTimeSource
+import scoop.test.*
+import scoop.text.repeat
+import scoop.time.Duration
+import scoop.ui.*
+import scoop.ui.component.*
+import scoop.window.*
+import scoop.window.native.*
+
+@Test
+private class ScrollNavigationWindowTests {
+    @Ignore("Run validation/appkit.sh on macOS")
+    @Test(useProcess = true)
+    fun nativeMinimapAndStickyParentsKeepSelectionInputAndViewportInSync() {
+        withEditorMouse { send ->
+            val probe = ScrollNavigationProbe(send)
+            UiHost(onRootError = { _, e -> throw e }, handler = { h, a, e -> probe.event(h, a, e) })
+                .use { h -> Application().run(h) }
+            assertTrue(probe.finished)
+        }
+    }
+}
+
+private class NavigationRoot(val probe: ScrollNavigationProbe, scope: ComponentScope) :
+    Component(scope) {
+    public override fun render(): View {
+        val body = codeEditor(probe.binding.value)
+        val width = probe.width.value
+        return row {
+            alignment = CrossAlignment.Stretch
+            item(body) {
+                basis = FlexBasis.Fixed(width)
+                shrink = 0.0
+            }
+        }
+    }
+}
+
+private class ScrollNavigationProbe(
+    val send: FunPtr<(Ptr<Unit>, Int, Double, Double, Int, Int) -> Unit>
+) {
+    private val doc = CodeDocument(
+        "class Sample\n    field\n\n    fun run()\n" +
+            "        row 🌊\n".repeat(32L) +
+            "        sentinel\n" +
+            "        long word ".repeat(16L) +
+            "\n" +
+            "        row 🌊\n".repeat(118L) +
+            "    sibling\n".repeat(40L) +
+            "tail\n".repeat(24L)
+    )
+    private val editor = CodeEditorState(doc)
+    private val other = CodeEditorState(CodeDocument("single"))
+    val binding = state(editor)
+    val width = state(648.0)
+    private val deadline = MonotonicTimeSource.now() + Duration.seconds(25L)
+    private var window: Window? = None
+    private var stage = 0
+    private var queued = false
+    private var dragX = 0.0
+    private var at = 0.0
+    private var oldReads = 0L
+    private var oldParents = 0L
+    private var firstHeight = 0.0
+    private var before = 0.0
+    var finished = false
+
+    private fun mouse(phase: Int, x: Double, y: Double) {
+        @Unsafe {
+            val lease = window!!.acquireNativeWindow()
+            try {
+                when (lease.handle) {
+                    case AppKit(_, val view) -> send(view, phase, x, y, 1, 0)
+                }
+            } finally {
+                lease.close()
+            }
+        }
+    }
+
+    fun event(host: UiHost, app: ActiveApplication, event: ApplicationEvent) {
+        when (event) {
+            case Resumed -> {
+                editor
+                    .updateOptions {
+                        minimap = true;
+                        stickyScroll = true;
+                        foldingControls = false
+                    }
+                other.options = editor.options
+                other.readOnly = true
+                editor.setSelections([CodeSelection.offsets(5L, 1L)])
+                editor
+                    .addOverlayWidget(CodeEditorCorner.TopRight, WidgetBox(Size(41.0, 16.0)).view())
+                editor.addViewZone(0L, CodeZoneSide.Before, WidgetBox(Size(90.0, 32.0)).view())
+                val w = app
+                    .createWindow(
+                        windowAttributes {
+                            title = "Scroll navigation"
+                            size = LogicalSize(660.0, 350.0)
+                        }
+                    )
+                window = Some(w)
+                host.attach(w, { scope -> NavigationRoot(this, scope) })
+                w.requestFocus()
+                app
+                    .setControlFlow(
+                        ControlFlow
+                            .WaitUntil(MonotonicTimeSource.now() + Duration.milliseconds(25L))
+                    )
+            }
+
+            case NewEvents(StartCause.Deadline) -> {
+                if (MonotonicTimeSource.now() >= deadline)
+                    fail(Some(f"scroll navigation timed out in stage ${stage}"))
+                app
+                    .setControlFlow(
+                        ControlFlow
+                            .WaitUntil(MonotonicTimeSource.now() + Duration.milliseconds(25L))
+                    )
+            }
+
+            case AboutToWait -> {
+                if (queued || finished || window?.isFocused != Some(true)) return
+                val mounted = binding.value.mounted ?: return
+                if (mounted.currentFrame()?.rows?.size == None) return
+                queued = true
+                app
+                    .proxy()
+                    .post { active ->
+                        queued = false
+                        val frame = mounted.currentFrame() ?: return@post
+                        if (frame.size.width != width.value) return@post
+                        if (stage <
+                            24 &&
+                            (!editor.hasFocus || mounted.connection == None || mounted.retiring)
+                        ) {
+                            editor.requestFocus()
+                            return@post
+                        }
+                        if (stage == 0 && !frame.minimap!!.cache.complete) return@post
+                        if (stage == 22 && mounted.mapDrag?.grab == None) return@post
+                        advance(active, mounted, frame)
+                        stage += 1
+                    }
+            }
+
+            else -> {}
+        }
+    }
+
+    private fun checkSelection() {
+        assertTrue(editor.hasFocus)
+        assertFalse(editor.canUndo)
+        assertEquals(0L, doc.version)
+        assertEquals(5L, editor.selections.primary.anchor.byteOffset)
+        assertEquals(1L, editor.selections.primary.cursor.byteOffset)
+    }
+
+    private fun checkOutside(point: Point) {
+        when (editor.hitTest(point)) {
+            case Some(_) -> fail(Some("non-text navigation hit the body"))
+            case None -> {}
+        }
+    }
+
+    private fun advance(app: ActiveApplication, ink: EditorInk, f: EditorFrame) {
+        val map = f.minimap
+        when (stage) {
+            case 0 -> {
+                assertEquals(0L, f.sticky.size)
+                firstHeight = f.rows[0L].height
+                assertEquals(32.0, f.rows[0L].top)
+                oldReads = map!!.cache.reads
+                oldParents = ink.parents!!.builds
+                dragX = map!!.track.left + 20.0
+                assertTrue(dragX < f.size.width && dragX > f.viewport.width)
+                checkOutside(Point(dragX, 5.0))
+                editor.scroll.scrollTo(Point(0.0, 32.0))
+            }
+
+            case 1 -> {
+                assertEquals(0L, f.sticky.size)
+                mouse(0, dragX, (map!!.top + map!!.bottom) / 2.0)
+                mouse(1, dragX, map!!.track.height * 0.32)
+            }
+
+            case 2 -> {
+                checkSelection()
+                assertTrue(ink.mapDrag?.grab != None)
+                assertEquals(2L, f.sticky.size)
+                assertEquals(0L, f.sticky[0L].line)
+                assertEquals(3L, f.sticky[1L].line)
+                checkOutside(Point(90.0, 5.0))
+                val overlay = f.placedWidgets[0L].bounds
+                assertEquals(f.bodyTop, overlay.y)
+                assertEquals(f.viewport.width, overlay.x + overlay.width)
+                assertTrue(f.visible()[0L].start > f.rows[0L].range.end)
+                assertTrue(editor.caretRect(TextPosition(f.rows[0L].range.start)) == None)
+                assertEquals(oldReads, map!!.cache.reads)
+                assertEquals(oldParents, ink.parents!!.builds)
+                at = f.origin.y
+                mouse(1, dragX - 150.0, map!!.track.height * 0.58)
+            }
+
+            case 3 -> {
+                assertTrue(ink.mapDrag?.grab != None && f.origin.y > at)
+                mouse(1, dragX, f.size.height + 36.0)
+                mouse(2, dragX, f.size.height + 36.0)
+            }
+
+            case 4 -> {
+                checkSelection()
+                assertTrue(ink.mapDrag?.grab == None)
+                assertEquals(f.scroll.snapshot.maximum.y, f.scroll.snapshot.offset.y)
+                assertEquals(0L, f.sticky.size)
+                mouse(0, dragX, map!!.track.height * 0.45)
+                mouse(2, dragX, map!!.track.height * 0.45)
+            }
+
+            case 5 -> {
+                assertEquals(2L, f.sticky.size)
+                val y = f.sticky[1L].slot.start + 4.0
+                mouse(0, 94.0, y)
+                mouse(2, 94.0, y)
+            }
+
+            case 6 -> {
+                checkSelection()
+                assertEquals(1L, f.sticky.size)
+                val header = f.rowAt(TextPosition(doc.lineRange(3L).start))!!
+                val y = header.top - f.origin.y
+                assertTrue(
+                    y >= f.bodyTop - 0.001 && y <= f.bodyTop + 0.001,
+                    Some(f"header ${y}, clip ${f.bodyTop}")
+                )
+                assertTrue(editor.runAction("scroll.revealParent"))
+            }
+
+            case 7 -> {
+                checkSelection()
+                assertEquals(0L, f.sticky.size)
+                assertEquals(32.0, f.origin.y)
+                editor.find.query = "sentinel"
+                assertTrue(editor.find.next())
+            }
+
+            case 8 -> {
+                assertEquals(2L, f.sticky.size)
+                val row = f.rowAt(editor.selections.primary.cursor)!!
+                editor.scroll.scrollTo(Point(0.0, row.top))
+            }
+
+            case 9 -> {
+                assertTrue(editor.caretRect(editor.selections.primary.cursor) == None)
+                doc
+                    .diagnostics("test")
+                    .set(
+                        doc.version,
+                        [
+                            CodeDiagnostic(
+                                editor.selections.primary.range,
+                                CodeDiagnosticSeverity.Warning, "Example"
+                            )
+                        ]
+                    )
+                assertTrue(editor.nextDiagnostic())
+            }
+
+            case 10 -> {
+                val caret = editor.caretRect(editor.selections.primary.cursor)!!
+                assertTrue(caret.y >= f.bodyTop)
+                editor.dismissDiagnostics()
+                editor.scroll.scrollTo(Point(70.0, f.origin.y))
+            }
+
+            case 11 -> {
+                assertTrue(f.origin.x > 0.0)
+                before = f.origin.x
+                mouse(0, dragX, map!!.track.height * 0.5)
+                mouse(2, dragX, map!!.track.height * 0.5)
+            }
+
+            case 12 -> {
+                assertEquals(before, f.origin.x)
+                assertEquals(2L, f.sticky.size)
+                assertTrue(editor.runAction("scroll.revealParent"))
+            }
+
+            case 13 -> {
+                assertEquals(before, f.origin.x)
+                editor
+                    .updateOptions {
+                        softWrap = true;
+                        stickyScrollMaxLines = 1L
+                    }
+                editor.revealRange(doc.lineRange(36L), true)
+            }
+
+            case 14 -> {
+                assertEquals(1L, f.sticky.size)
+                assertTrue(f.rowAt(TextPosition(doc.lineRange(37L).start))!!.height > firstHeight)
+                width.value = 282.0
+            }
+
+            case 15 -> {
+                assertTrue(map?.top == None && ink.mapCache?.track == None)
+                assertEquals(1L, f.sticky.size)
+                width.value = 648.0
+                editor.updateOptions { stickyScrollMaxLines = 3L }
+            }
+
+            case 16 -> {
+                assertEquals(2L, f.sticky.size)
+                val row = doc.lineRange(36L)
+                editor.setSelections([CodeSelection.offsets(row.end, row.start + 8L)])
+                assertTrue(map?.top != None)
+            }
+
+            case 17 -> {
+                val op = TextInputOperation
+                    .Preedit("中文🌊\n组合", None, TextReplacement.CurrentSelection)
+                ink
+                    .native(
+                        TextInputEvent.Edit(TextInputBatch(Some(ink.input.state.revision), [op]))
+                    )
+            }
+
+            case 18 -> {
+                assertTrue(ink.input.composing)
+                assertEquals(2L, f.sticky.size)
+                assertEquals(doc.lineCount + 1L, map!!.track.count)
+                val caret = ink.clippedCaret(f, ink.activePosition(f))!!
+                assertEquals(ink.area.toWindow(caret), ink.area.visibleCaretBounds)
+                mouse(0, dragX, map!!.track.height * 0.49)
+                mouse(2, dragX, map!!.track.height * 0.49)
+            }
+
+            case 19 -> {
+                assertTrue(ink.input.composing && ink.area.visibleCaretBounds == None)
+                assertFalse(editor.selections.primary.forward || editor.canUndo)
+                assertEquals(0L, doc.version)
+                ink.cancelComposition()
+                editor.folding.fold(3L)
+            }
+
+            case 20 -> {
+                assertTrue(!ink.input.composing && map!!.track.count < doc.lineCount)
+                for (title in f.sticky)
+                    assertTrue(title.line != 3L)
+                editor.folding.unfoldAll()
+                doc.setFoldingRanges(0L, [CodeFoldRange(1L, 196L)])
+                editor.scroll.scrollTo(Point(0.0, 420.0))
+            }
+
+            case 21 -> {
+                assertEquals(1L, f.sticky.size)
+                assertEquals(1L, f.sticky[0L].line)
+                mouse(0, dragX, (map!!.top + map!!.bottom) * 0.5)
+            }
+
+            case 22 -> {
+                ink.finishDrag()
+                at = f.origin.y
+                mouse(1, dragX, 280.0)
+                mouse(2, dragX, 280.0)
+            }
+
+            case 23 -> {
+                assertEquals(at, f.origin.y)
+                assertTrue(ink.mapDrag?.grab == None)
+                binding.value = other
+            }
+
+            case 24 -> {
+                assertTrue(ink.editor === other && other.readOnly)
+                assertEquals(0L, f.sticky.size)
+                assertEquals(1L, map!!.track.count)
+                assertFalse(map!!.scrollable)
+                assertEquals(0.0, f.origin.y)
+                other
+                    .updateOptions {
+                        minimap = false;
+                        stickyScroll = false
+                    }
+            }
+
+            case 25 -> {
+                assertTrue(ink.mapCache?.track == None && ink.parents?.revision == None)
+                finished = true
+                app.requestExit()
+            }
+
+            else -> {}
+        }
+    }
+}

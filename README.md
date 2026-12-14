@@ -18,6 +18,7 @@ scoop run --example playground --release
 - 点 **定位问题**，把暮蓝的 `#5976A` 替换为 `#5976A8`。斜纹色块会变蓝，编辑器里的波浪线和右侧警告一起消失。
 - 点源码第一个色值上方的 **批量编辑 4 个色值**，然后输入一个新色值。四个选区会一起改动，点一次 **撤销** 即可还原。
 - 点 **对照视图**，修改左侧源码，两栏会同步更新。右侧只读，默认折叠了 `printPalette`，两边可以独立折叠和滚动。
+- 在源码右侧的小地图上拖动视口框，滚到 [`printPages` 的循环](docs/images/minimap-sticky-scroll.png)。点顶部吸附的任一行可以回看该层定义。工具栏的 **小地图** 和 **父级吸顶** 可分别切换左栏的显示。
 - 点 **查找** 试用正则查找和替换，或用 **还原示例** 重新开始。示例在内存中编辑，还原操作也可以撤销。
 
 完整示例见 [examples/playground](examples/playground)。
@@ -83,7 +84,10 @@ class SplitEditor(scope: ComponentScope) : Component(scope) {
             insertSpaces = true
             indentSize = 2L
         }
-        left.options = common
+        left.options = common.copy {
+            minimap = true
+            stickyScroll = true
+        }
         right.options = common.copy { softWrap = true }
     }
 
@@ -103,6 +107,8 @@ class SplitEditor(scope: ComponentScope) : Component(scope) {
 ```
 
 用 `codeEditorOptions { … }` 从默认值开始，`options.copy { … }` 从已有配置派生。编辑器和 Diff 视图都支持 `updateOptions { … }`，未改动的设置继续保留。视图独占查找对象，宿主可直接设置 `left.find.query`，无需手动创建或释放。
+
+[小地图和父级吸顶](docs/MINIMAP-STICKY-SCROLL.md) 默认关闭。`minimapWidth` 默认为 88 个逻辑像素，窄窗会自动收起地图。`stickyScrollMaxLines` 默认保留最外面 3 层，可设为 1–10。父级优先取 `setFoldingRanges` 提交的范围，缺省时按缩进推导，`scroll.revealParent` 可回到最内层可见标题。普通编辑器和三路合并结果区支持这两项，差异视图仍按对齐行滚动。
 
 文档可以脱离窗口使用。`document.applyEdits` 接受同一版本的一批 UTF-8 字节范围替换。视图操作通过 `executeEdits` 加入同一份撤销历史。宿主也可以登记动作、设置范围装饰，或安装跟随文档位置的控件、行前／行后批注、按需解析的 CodeLens 按钮，以及参与折行和点击的行内提示。详见[公开接口约定](docs/SPEC.md)和[设计](docs/DESIGN.md)。
 
@@ -150,9 +156,9 @@ scoop run extensions/scoop.ui.editor.lsp --example language --release
 
 ## 本地验证
 
-宿主需要安装 Scoop 工具链和当前平台的 GUI 组件。2026-12-14 在 macOS arm64 使用 Scoop `0.1.0-alpha.3`（`8efe3a6de`）完成 Release 验收。117 项 AppKit 回归、15 次性能测量、2 项 Playground 测试、1 项 Review 测试、28 项 TextMate 测试和 27 项 LSP 测试全部通过，包含两个扩展示例的测试。[原生无障碍接口](https://github.com/scoop-lang/scoop/pull/219) · [视口滚动条](https://github.com/scoop-lang/scoop/pull/222) · [跨 Cone 泛型修复](https://github.com/scoop-lang/scoop/pull/225)
+宿主需要安装 Scoop 工具链和当前平台的 GUI 组件。2026-12-15 在 macOS arm64 使用 Scoop `0.1.0-alpha.3`（`8efe3a6de`）做本机 Release 验证。通过 126 项 AppKit 回归、2 项 Playground 测试、1 项 Review 测试、8 项 TextMate 编辑器适配测试和 15 项 LSP 编辑器适配测试。性能记录包含 15 次原有测量和 36 次视口导航测量。[原生无障碍接口](https://github.com/scoop-lang/scoop/pull/219) · [视口滚动条](https://github.com/scoop-lang/scoop/pull/222) · [跨 Cone 泛型修复](https://github.com/scoop-lang/scoop/pull/225)
 
-`validation/appkit.sh` 在当前 macOS 桌面会话中以前台应用运行测试，覆盖真实原生输入、拖选、窗口焦点和辅助技术。可按用例或测试容器名称筛选。性能测量比较十万短行和同字节数的单条长行，分别在普通及开启扩展时各启动三个新进程，另有三个独立进程测量差异比较和合并。[本机测量结果](docs/PERFORMANCE.md)
+`validation/appkit.sh` 在当前 macOS 桌面会话中以前台应用运行测试，覆盖真实原生输入、拖选、窗口焦点和辅助技术。可按用例或测试容器名称筛选。性能测量比较十万短行和同字节数的单条长行，分别在普通及开启扩展时各启动三个新进程，另有三个独立进程测量差异比较和合并。`navigation` 对比全关、仅小地图、仅吸顶和全开，覆盖短行、长行与嵌套折行。[本机测量结果](docs/PERFORMANCE.md)
 
 ```sh
 scoop check . --tests --release
@@ -162,6 +168,7 @@ scoop test . --example review --release
 ./validation/appkit.sh
 ./validation/appkit.sh test NativePointerTests ViewportCommandTests
 ./validation/appkit.sh benchmark
+./validation/appkit.sh navigation
 ```
 
 两个 TextMate 扩展各有独立的 Cone。下面的测试使用内置样本，无需 Node.js 或语言服务器。

@@ -7,15 +7,12 @@ import scoop.window.*
 private fun CodeEditorState.scrollStep(pages: Boolean, down: Boolean) {
     val ink = mounted ?: return
     val frame = ink.currentFrame() ?: return
-    val pos = frame.hit(Point(frame.gutter + 1.0, 0.0))
+    val pos = frame.hit(Point(frame.gutter + 1.0, frame.bodyTop))
     val rect = when (pos) {
         case Some(val p) -> frame.displayCaret(frame.displayPosition(p));
         case None -> None
     }
-    val distance = if (pages)
-        scroll.viewport.height
-    else
-        rect?.height ?: options.text.fontSize * 1.45
+    val distance = if (pages) frame.bodyHeight else rect?.height ?: options.text.fontSize * 1.45
     scroll.scrollBy(Point(0.0, if (down) distance else -distance), ScrollOrigin.User)
 }
 
@@ -23,6 +20,14 @@ internal fun CodeEditorState.installViewActions() {
     val vertical = ShortcutModifiers(primary = true, alt = true)
     val box = ShortcutModifiers(primary = true, alt = true, shift = true)
     val ready: (CodeEditorState) -> Boolean = { e -> e.hasLayout() }
+    addAction(
+        "scroll.revealParent", "Reveal sticky parent",
+        enabled = { e -> e.hasLayout() && e.mounted!!.currentFrame()!!.sticky.size > 0L }
+    ) { e ->
+        val view = e.mounted!!
+        val headers = view.currentFrame()!!.sticky
+        view.showParent(headers[headers.size - 1L])
+    }
     addAction(
         "cursor.addAbove",
         "Add cursor above",

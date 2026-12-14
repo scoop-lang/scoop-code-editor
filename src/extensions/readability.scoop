@@ -149,7 +149,7 @@ internal fun paintWhitespace(canvas: Canvas, frame: EditorFrame, row: ScreenRow,
             val rect = box.rect
             val x = dx + rect.x
             val y = dy + rect.y + rect.height / 2.0
-            if (x > frame.size.width || x + rect.width < frame.gutter) continue
+            if (x > frame.viewport.width || x + rect.width < frame.gutter) continue
             if (guideHere) {
                 var column = nextGuide
                 while (column <= mark.indent + width && column <= blanks.indent) {
@@ -158,7 +158,7 @@ internal fun paintWhitespace(canvas: Canvas, frame: EditorFrame, row: ScreenRow,
                     column += opt.indentSize
                 }
             }
-            if (!visible || y < 0.0 || y > frame.size.height) continue
+            if (!visible || y < 0.0 || y > frame.viewport.height) continue
             if (mark.tab && rect.width > 3.0) {
                 val end = x + rect.width - 1.0
                 canvas.drawLine(Point(x + 1.0, y), Point(end, y), marker)
@@ -174,8 +174,8 @@ internal fun paintRulers(canvas: Canvas, frame: EditorFrame) {
     val p = Paint(color = frame.options.theme.guide)
     for (column in frame.options.rulers) {
         val x = frame.gutter + column.toDouble() * frame.cellWidth - frame.origin.x
-        if (x >= frame.gutter && x < frame.size.width)
-            canvas.drawLine(Point(x, 0.0), Point(x, frame.size.height), p)
+        if (x >= frame.gutter && x < frame.viewport.width)
+            canvas.drawLine(Point(x, 0.0), Point(x, frame.viewport.height), p)
     }
 }
 

@@ -18,16 +18,7 @@ public fun CodeEditorState.hitTest(windowPoint: Point): CodeHitTarget? {
     val ink = mounted ?: return None
     val frame = ink.currentFrame() ?: return None
     val point = ink.area.toLocal(windowPoint) ?: return None
-    if (point.x <
-        0.0 ||
-        point.y <
-        0.0 ||
-        point.x >=
-        frame.size.width ||
-        point.y >=
-        frame.size.height
-    )
-        return None
+    if (!frame.inBody(point)) return None
     var i = frame.placedWidgets.size
     while (i > 0L) {
         i -= 1L
