@@ -1,0 +1,111 @@
+package scoop.examples.demo
+
+import scoop.collections.*
+import scoop.platform.concurrent.*
+import scoop.platform.time.*
+import scoop.test.*
+import scoop.text.*
+import scoop.time.*
+import scoop.ui.editor.*
+
+/** Deliver real stdio callbacks on the thread that owns the workspace, without opening a window. */
+private class Dispatcher : Closeable {
+    private val tasks = ArrayDeque<() -> Unit>()
+    private val lock = Mutex()
+    private val ready = ConditionVariable(lock)
+
+    fun post(task: () -> Unit): Boolean = lock
+        .withLock {
+            tasks.addLast(task)
+            ready.signal()
+            true
+        }
+
+    fun until(description: String, done: () -> Boolean) {
+        val deadline = MonotonicTimeSource.now() + 20.seconds()
+        while (!done()) {
+            val task = lock
+                .withLock {
+                    while (tasks.size == 0L && MonotonicTimeSource.now() < deadline)
+                        ready.await(deadline - MonotonicTimeSource.now())
+                    tasks.removeFirstOrNone()
+                } ?:
+                fail(Some("No language server response: " + description))
+            task()
+        }
+    }
+
+    public override fun close() {
+        ready.dispose()
+        lock.dispose()
+    }
+}
+
+@Test
+private class DemoLanguageTests {
+    @Test
+    fun sampleNavigatesBetweenFilesAcrossSplitsAndClosesTheServer() {
+        Dispatcher()
+            .use { loop ->
+                Workspace(Some({ task -> loop.post(task) }))
+                    .use { w ->
+                        w.start([])
+                        val main = w.current
+                        val file = main.buffer.binding!!
+                        loop.until("initialize") { file.isOpen || file.isClosed }
+                        assertEquals(None, file.client.error?.message)
+                        w.split(true)
+                        val peer = w.current.language!!
+                        assertTrue(peer.binding === file)
+                        assertTrue(peer.showHover())
+                        loop.until("hover") { peer.hoverText != None }
+                        assertTrue(peer.hoverText!!.contains("visibleStars"))
+                        assertTrue(peer.goToDefinition())
+                        loop
+                            .until("definition") {
+                                w.current.buffer !== main.buffer || w.message != ""
+                            }
+                        assertEquals("", w.message)
+                        assertEquals("stars.scoop", w.current.buffer.name)
+                        assertEquals("visibleStars", w.current.editor.selectedText())
+                        assertEquals(3L, w.buffers.size)
+                        assertTrue(w.current.buffer.binding!!.client === file.client)
+                        assertTrue(file.refreshFolds())
+                        w.nextPane()
+                        val editor = w.current.editor
+                        val doc = editor.document
+                        val names = findLiteral(doc.snapshot(), "star.name")
+                        editor.setSelections([CodeSelection.caret(names[0L].start + 6L)])
+                        assertTrue(main.language!!.complete())
+                        loop.until("completion") { main.language!!.suggestions.size > 0L }
+                        var choice = -1L
+                        for (i in 0L..<main.language!!.suggestions.size)
+                            if (main.language!!.suggestions[i].label == "localName") choice = i
+                        assertTrue(choice >= 0L)
+                        assertEquals(
+                            CodeEditResult.Applied,
+                            main.language!!.acceptCompletion(choice)
+                        )
+                        assertTrue(
+                            doc
+                                .read(doc.lineRange(doc.positionAt(names[0L].start).line))
+                                .contains("star.localName")
+                        )
+                        assertEquals(CodeEditResult.Applied, peer.state.undo())
+                        editor
+                            .setSelections(
+                                [CodeSelection.offsets(names[0L].start + 5L, names[0L].end)]
+                            )
+                        editor.typeText("missing")
+                        loop.until("diagnostics") { file.diagnostics.size > 0L }
+                        assertEquals(CodeEditResult.Applied, editor.undo())
+                        assertEquals(0L, file.diagnostics.size)
+                        w.servers.shutdown {}
+                        loop.until("shutdown") { file.client.isClosed }
+                        assertEquals(None, file.client.error?.message)
+                        assertTrue(peer.isClosed)
+                        assertEquals("keyword", doc.lineTokens(0L)[0L].category)
+                    }
+            }
+    }
+}

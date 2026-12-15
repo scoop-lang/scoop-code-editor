@@ -1,0 +1,6 @@
+{
+  "season": "winter",
+  "magnitudeLimit": 0.8,
+  "labels": true,
+  "catalog": ["Sirius", "Capella", "Rigel", "Aldebaran", "Betelgeuse", "Pollux", "Procyon"]
+}

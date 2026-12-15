@@ -66,7 +66,7 @@ internal class EditorInputSession(val editor: CodeEditorState) {
     internal fun accept(batch: TextInputBatch): NativeReply? {
         if (applying ||
             editor.closed ||
-            editor.readOnly ||
+            !editor.acceptsTextInput ||
             version !=
             doc.version ||
             (batch.baseRevision != None && batch.baseRevision != Some(state.revision))

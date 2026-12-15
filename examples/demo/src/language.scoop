@@ -1,0 +1,172 @@
+package scoop.examples.demo
+
+import scoop.collections.*
+import scoop.compiler.includeStr
+import scoop.lsp.*
+import scoop.platform.env.*
+import scoop.platform.fs.*
+import scoop.platform.system.*
+import scoop.text.*
+import scoop.textmate.*
+import scoop.ui.editor.*
+import scoop.ui.editor.lsp.*
+import scoop.ui.editor.textmate.*
+import scoop.url.PercentEncoding
+
+internal fun Path.child(name: String): Path = resolve(Path.fromString(name))
+
+internal fun Path.projectRoot(): Path {
+    var candidate = this
+    while (!candidate.child("Cone.toml").exists())
+        candidate = candidate.parent ?: return this
+    return candidate
+}
+
+// Path.canonicalize() keeps the Windows extended prefix. LSP uses a drive
+// letter and forward slashes, without the prefix, for both roots and files.
+private val extendedPrefix = "\\\\?\\"
+
+private fun localDrivePath(name: String): String {
+    if (name.charLength >= 3L && name.substring(1L, 3L) == ":/") {
+        val drive = name.getCharAt(0L)
+        if ((drive >= 'A' && drive <= 'Z') || (drive >= 'a' && drive <= 'z')) return name
+    }
+    throw IllegalArgumentException(Some("仅支持本地盘符的绝对路径"))
+}
+
+internal fun fileUri(
+    path: Path,
+    windows: Boolean = operatingSystem == OperatingSystem.Windows
+): String {
+    val text = path.decodeUtf8()
+    val name = if (windows)
+        localDrivePath(text.removePrefix(extendedPrefix).replace('\\', '/'))
+    else
+        text
+    val encoded = PercentEncoding.encode(name).replace("%2F", "/").replace("%3A", ":")
+    return (if (name.startsWith("/")) "file://" else "file:///") + encoded
+}
+
+internal fun localFile(
+    uri: String,
+    windows: Boolean = operatingSystem == OperatingSystem.Windows
+): Path {
+    if (!uri.startsWith("file:///")) throw IllegalArgumentException(Some("仅支持本地文件定义"))
+    val name = PercentEncoding.decodeUtf8(uri.substring(if (windows) 8L else 7L))
+    return Path
+        .fromString(if (windows) extendedPrefix + localDrivePath(name).replace('/', '\\') else name)
+}
+
+private fun serverCommand(): LspCommand {
+    val overridePath = environmentVariable("SCOOP_EDITOR_LSP")?.decodeUtf8()
+    val name = if (operatingSystem == OperatingSystem.Windows) "scoop-lsp.exe" else "scoop-lsp"
+    // Finder and the Dock do not normally inherit the user's shell PATH.
+    val installed = homeDirectory()?.child(".scoop/bin/" + name)
+    val executable = overridePath ?:
+        if (installed?.exists() == Some(true)) installed!!.decodeUtf8() else name
+    return LspCommand(executable, ["--stdio"])
+}
+
+/** One client per Cone. The dispatcher is absent in model-only tests. */
+internal class Servers(private val post: ((() -> Unit) -> Boolean)?) : Closeable {
+    private val clients = HashMap<Path, LspClient>()
+    private var waiting = 0L
+    var stopping = false
+
+    fun bind(path: Path, document: CodeDocument): LspDocument? {
+        val dispatch = post ?: return None
+        if (stopping) return None
+        val root = path.parent!!.projectRoot()
+        val client = clients[root] ?:
+            LspClient.start(serverCommand(), dispatch, rootUri = Some(fileUri(root)))
+        clients.put(root, client)
+        if (client.isClosed) return None
+        return Some(LspDocument.open(client, fileUri(path), "scoop", document))
+    }
+
+    fun shutdown(done: () -> Unit) {
+        if (stopping) return
+        stopping = true
+        val ready = ArrayList<LspClient>()
+        for (client in clients.values) {
+            if (client.isReady) ready.add(client) else client.close()
+        }
+        waiting = ready.size
+        if (waiting == 0L) done()
+        for (client in ready)
+            client
+                .shutdown()
+                .onComplete { _ ->
+                    waiting -= 1L
+                    if (waiting == 0L) done()
+                }
+    }
+
+    public override fun close() {
+        for (client in clients.values)
+            client.close()
+        for (client in clients.values)
+            client.join()
+        clients.clear()
+    }
+}
+
+internal enum Syntax {
+    Scoop, Json, Toml, Plain
+}
+
+internal fun syntaxFor(name: String): Syntax {
+    val lower = name.lowercaseAscii()
+    if (lower.endsWith(".scoop")) return Syntax.Scoop
+    if (lower.endsWith(".json")) return Syntax.Json
+    if (lower.endsWith(".toml") || lower == "cone.lock") return Syntax.Toml
+    return Syntax.Plain
+}
+
+internal fun Syntax.label(): String = when (this) {
+    case Scoop -> "Scoop"
+    case Json -> "JSON"
+    case Toml -> "TOML"
+    case Plain -> "Plain Text"
+}
+
+internal class Grammars : Closeable {
+    private val loaded = ArrayList<TextMateGrammar>()
+    private val scoop = read(includeStr("../syntaxes/scoop.tmLanguage.json"))
+    private val json = read(includeStr("../syntaxes/json.tmLanguage.json"))
+    private val toml = read(includeStr("../syntaxes/toml.tmLanguage.json"))
+
+    private fun read(text: String): TextMateGrammar {
+        val grammar = TextMateGrammar.loadJson(text)
+        loaded.add(grammar)
+        return grammar
+    }
+
+    fun language(kind: Syntax, custom: TextMateGrammar? = None): CodeLanguage? {
+        val grammar = custom ?:
+            when (kind) {
+                case Scoop -> scoop
+                case Json -> json
+                case Toml -> toml
+                case Plain -> return None
+            }
+        val rules = when (kind) {
+            case Scoop -> scoopCodeLanguage()
+            case Toml -> CodeLanguage(lineComment = Some("#"))
+            case Json -> CodeLanguage(brackets = [CodePair("[", "]"), CodePair("{", "}")])
+            case Plain -> CodeLanguage()
+        }
+        val categories = mapOf(
+            ("entity.name.function", "function"),
+            ("constant.character.escape", "escape"),
+            ("constant.other.interpolation", "interpolation")
+        )
+        return Some(rules.withTextMate(TextMateTokenizer(grammar, categories)))
+    }
+
+    public override fun close() {
+        for (grammar in loaded)
+            grammar.close()
+        loaded.clear()
+    }
+}

@@ -14,7 +14,7 @@ kind = "executable"
 "scoop:scoop.ui.style" = "0.1.0"
 "scoop:scoop.ui.style.shadcn" = "0.1.0"
 "scoop:scoop.textmate" = {version = "0.1.0", path = "../../../scoop.textmate"}
-"scoop:scoop.ui.editor" = {version = "0.1.0", path = "../../../.."}
+"scoop:scoop.ui.editor" = {version = "0.1.1", path = "../../../.."}
 "scoop:scoop.ui.editor.textmate" = {version = "0.1.0", path = "../.."}
 
 [test-dependencies]

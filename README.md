@@ -4,7 +4,39 @@
 
 ## 运行原生演示
 
-库的 groupId 为 `scoop`，示例为 `scoop.examples`，Playground 和 Review 已登记在根 `Cone.toml`。安装带 GUI 组件的 Scoop 工具链后，在仓库根目录运行下面的命令。Windows 使用 `sco run --example playground --release`。
+根 `Cone.toml` 登记了 Scoop Code、Playground 和 Review 三个示例。安装带 GUI 组件的 Scoop 工具链后，在仓库根目录运行下面的命令。Windows 将 `scoop` 换成 `sco`。
+
+### Scoop Code 多栏编辑器
+
+[`examples/demo`](examples/demo) 启动时打开一份临时的[冬季星空示例工程](examples/demo/sample)，光标停在 `visibleStars` 调用处。试试按 `Ctrl+W` 再按 `v`，然后在右栏按 `g d` 查看 `stars.scoop` 中的定义。要保留对临时文件的修改，请另存到示例目录外。也可以在启动时传入自己的文件或文件夹。
+
+```sh
+scoop run --example demo --release
+scoop run --example demo --release -- examples/demo/sample/src/main.scoop examples/demo/sample/sky.json
+```
+
+| 操作 | 按键 |
+| --- | --- |
+| 插入、选择、返回普通模式 | `i`、`v`、`Esc` |
+| 移动、选词、选行 | `h j k l`、`w` 或 `b`、`x` |
+| 删除、修改、复制、粘贴、撤销、重做 | `d`、`c`、`y`、`p`、`u`、`U` |
+| 切换标签页 | `Ctrl+Tab`、`Ctrl+Shift+Tab` |
+| 左右拆分、上下拆分 | `Ctrl+W` 后按 `v`、`s` |
+| 切换分栏、合并当前栏、只留当前栏 | `Ctrl+W` 后按 `w`、`q`、`o` |
+| 悬停、定义、补全、下一条诊断 | `Space k`、`g d`、`Ctrl+Space`、`] d` |
+| 查找、键盘帮助 | `/`、`?` |
+
+每栏有自己的标签、选区和滚动位置。同一文件在各栏共享编辑、撤销和诊断。拖动分隔线可调节宽高。Scoop、JSON 和 TOML 使用[内置 TextMate 定义](examples/demo/syntaxes)。点击状态栏右侧的语言名，可为当前文档加载另一份 [`.tmLanguage.json`](docs/LANGUAGE-EXTENSIONS.md#22-可承诺的格式范围)。
+
+Scoop 源文件按最近的 `Cone.toml` 共享一个 `scoop-lsp --stdio` 进程。可通过 `SCOOP_EDITOR_LSP` 指定可执行文件路径。默认先查找 `~/.scoop/bin`，再查找 `PATH`。未安装语言服务器时仍可编辑、分栏和使用语法高亮。
+
+在目标系统上按 [Bundle.toml](examples/demo/Bundle.toml) 打包。macOS 生成应用包，Linux 配置了 deb 和 AppImage，Windows 配置了 NSIS 和 MSI。图标、示例工程和语法随应用分发，语言服务器单独安装。
+
+```sh
+scoop bundle examples/demo --profile release --frozen
+```
+
+### Playground 海岸色板
 
 ```sh
 scoop build --examples --release
@@ -54,16 +86,16 @@ val mergeView = codeMergeEditor(merge, Some({ snapshot -> save(snapshot) }))
 
 ## 嵌入编辑器
 
-宿主 Cone 可从 Scoop registry 引用主库。
+主库 `0.1.1` 发布到 Scoop registry 后，宿主 Cone 可使用以下依赖。
 
 ```toml
 [dependencies]
 "scoop:scoop.ui" = "0.1.0"
 "scoop:scoop.ui.component" = "0.1.0"
-"scoop:scoop.ui.editor" = "0.1.0"
+"scoop:scoop.ui.editor" = "0.1.1"
 ```
 
-本地联调可将主库依赖改成 `{ version = "0.1.0", path = "../scoop-code-editor" }`。
+本地联调可将主库依赖改成 `{ version = "0.1.1", path = "../scoop-code-editor" }`。
 
 两个视图可以从同一份文档开始，共享语法 token，各自选择配色并拥有焦点、选区、折叠、滚动和扩展。配对括号可跳转或扩选，选区同文与当前视觉行独立高亮。宿主可按来源发布诊断，用户可悬停查看并用 F8／Shift+F8 导航。下面的左侧视图支持用主修饰键加 F 打开查找面板。滚动条、查找和转到行列面板沿用宿主的 `ThemeSource`。独立挂载时使用内置浅色主题。使用 Scoop UI 控件的应用在 `context(themeSource) { Application().run(host) }` 中挂载。
 
@@ -156,13 +188,15 @@ scoop run extensions/scoop.ui.editor.lsp --example language --release
 
 ## 本地验证
 
-宿主需要安装 Scoop 工具链和当前平台的 GUI 组件。2026-12-15 在 macOS arm64 使用 Scoop `0.1.0-alpha.3`（`8efe3a6de`）做本机 Release 验证。通过 126 项 AppKit 回归、2 项 Playground 测试、1 项 Review 测试、8 项 TextMate 编辑器适配测试和 15 项 LSP 编辑器适配测试。性能记录包含 15 次原有测量和 36 次视口导航测量。[原生无障碍接口](https://github.com/scoop-lang/scoop/pull/219) · [视口滚动条](https://github.com/scoop-lang/scoop/pull/222) · [跨 Cone 泛型修复](https://github.com/scoop-lang/scoop/pull/225)
+宿主需要安装 Scoop 工具链和当前平台的 GUI 组件。2026-12-15 在 macOS arm64 使用 Scoop `0.1.0-alpha.3`（`8efe3a6de`）做本机 Release 验证。通过 127 项 AppKit 回归、4 项 Scoop Code 测试、2 项 Playground 测试、1 项 Review 测试、8 项 TextMate 编辑器适配测试和 15 项 LSP 编辑器适配测试。性能记录包含 15 次原有测量和 36 次视口导航测量。[原生无障碍接口](https://github.com/scoop-lang/scoop/pull/219) · [视口滚动条](https://github.com/scoop-lang/scoop/pull/222) · [跨 Cone 泛型修复](https://github.com/scoop-lang/scoop/pull/225)
 
 `validation/appkit.sh` 在当前 macOS 桌面会话中以前台应用运行测试，覆盖真实原生输入、拖选、窗口焦点和辅助技术。可按用例或测试容器名称筛选。性能测量比较十万短行和同字节数的单条长行，分别在普通及开启扩展时各启动三个新进程，另有三个独立进程测量差异比较和合并。`navigation` 对比全关、仅小地图、仅吸顶和全开，覆盖短行、长行与嵌套折行。[本机测量结果](docs/PERFORMANCE.md)
 
 ```sh
 scoop check . --tests --release
 scoop build . --examples --release
+scoop test . --example demo --release --filter WorkspaceTests
+scoop test . --example demo --release --filter DemoLanguageTests  # 需要 scoop-lsp
 scoop test . --example playground --release
 scoop test . --example review --release
 ./validation/appkit.sh
@@ -200,7 +234,7 @@ Linux 和 Windows 的原生协议用例需要一个独立客户端。先运行�
 
 ## CI 与发布
 
-[CI](.github/workflows/ci.yml) 在 PR 和 `main` 推送上使用 Scoop 0.1.0-alpha.3，按三个目标的锁定依赖检查主库、构建和测试两个示例。Linux x86-64 使用独立的 D-Bus、Xvfb 与 Openbox 会话运行窗口测试、GTK 组合输入和 AT-SPI 协议测试。macOS ARM64 和 Windows x64 运行无需 Metal 或 D3D12 的模型测试。Windows 桌面协议、AppKit 交互和性能测量使用上面的本地命令。
+[CI](.github/workflows/ci.yml) 在 PR 和 `main` 推送上使用 Scoop 0.1.0-alpha.3，按三个目标的锁定依赖检查主库、构建三个示例并运行不依赖语言服务器的示例测试。Linux x86-64 使用独立的 D-Bus、Xvfb 与 Openbox 会话运行窗口测试、GTK 组合输入和 AT-SPI 协议测试。macOS ARM64 和 Windows x64 运行无需 Metal 或 D3D12 的模型测试。Windows 桌面协议、AppKit 交互和性能测量使用上面的本地命令。
 
 [Release](.github/workflows/release.yml) 仅在推送 `scoop/scoop.ui.editor/v版本号` 标签时发布。先将改动合入 `main`，再为已验收的提交打标签。发布流程复用同一提交成功的 `main` CI，无匹配记录时重跑。手动运行时只生成可下载的 `registry-candidate`，不读取发布凭据。
 

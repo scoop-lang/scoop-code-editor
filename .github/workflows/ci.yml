@@ -36,7 +36,7 @@ jobs:
             target: x86_64-pc-windows-msvc-ucrt
             driver: sco
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       DRIVER: ${{ matrix.driver }}
     defaults:
@@ -73,11 +73,24 @@ jobs:
           fetch_locked --purpose test
           fetch_locked --examples
           fetch_locked --examples --purpose test
-      - name: Check the editor and build both demos
-        run: |
-          git ls-files -z -- '*.scoop' | xargs -0 "$DRIVER" fmt --check
-          "$DRIVER" check . --tests --release --frozen
-          "$DRIVER" build . --examples --release --frozen
+      - name: Check source formatting
+        run: git ls-files -z -- '*.scoop' | xargs -0 "$DRIVER" fmt --check
+      - name: Check the editor
+        run: '"$DRIVER" check . --tests --release --frozen'
+      - if: runner.os != 'Linux'
+        name: Build the examples
+        run: '"$DRIVER" build . --examples --release --frozen'
+      # Keep the three native builds from competing for memory on the Linux runner.
+      # Separate processes release each compiler's memory before starting the next.
+      - if: runner.os == 'Linux'
+        name: Build Scoop Code
+        run: scoop build . --example demo --release --frozen --jobs 1
+      - if: runner.os == 'Linux'
+        name: Build Playground
+        run: scoop build . --example playground --release --frozen --jobs 1
+      - if: runner.os == 'Linux'
+        name: Build Review
+        run: scoop build . --example review --release --frozen --jobs 1
       - if: runner.os == 'Linux'
         name: Exercise native windows, input and accessibility
         env:
@@ -114,8 +127,9 @@ jobs:
             esac
             "$DRIVER" test . --release --frozen --filter "($suite)"
           done
-      - name: Exercise the Playground and Review examples
+      - name: Exercise the editor examples
         run: |
+          "$DRIVER" test . --example demo --release --frozen --filter WorkspaceTests
           "$DRIVER" test . --example playground --release --frozen
           "$DRIVER" test . --example review --release --frozen
 

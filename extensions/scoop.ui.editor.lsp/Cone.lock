@@ -260,7 +260,7 @@ dependencies = [
     "scoop:scoop.lsp:0.1.0",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor:0.1.0",
+    "scoop:scoop.ui.editor:0.1.1",
     "scoop:scoop.ui:0.1.1",
     "scoop:scoop.window:0.1.0",
 ]
@@ -271,7 +271,7 @@ kind = "path"
 path = "."
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.0"
+coordinate = "scoop:scoop.ui.editor:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",
@@ -643,7 +643,7 @@ dependencies = [
     "scoop:scoop.lsp:0.1.0",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor:0.1.0",
+    "scoop:scoop.ui.editor:0.1.1",
     "scoop:scoop.ui:0.1.1",
     "scoop:scoop.window:0.1.0",
 ]
@@ -658,7 +658,7 @@ kind = "path"
 path = "."
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.0"
+coordinate = "scoop:scoop.ui.editor:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",
@@ -778,7 +778,7 @@ dependencies = [
     "scoop:scoop.ui.component:0.1.1",
     "scoop:scoop.ui.editor.lsp:0.1.0",
     "scoop:scoop.ui.editor.textmate:0.1.0",
-    "scoop:scoop.ui.editor:0.1.0",
+    "scoop:scoop.ui.editor:0.1.1",
     "scoop:scoop.ui.style.shadcn:0.1.1",
     "scoop:scoop.ui.style:0.1.1",
     "scoop:scoop.ui:0.1.1",
@@ -1076,7 +1076,7 @@ dependencies = [
     "scoop:scoop.lsp:0.1.0",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor:0.1.0",
+    "scoop:scoop.ui.editor:0.1.1",
     "scoop:scoop.ui:0.1.1",
     "scoop:scoop.window:0.1.0",
 ]
@@ -1093,7 +1093,7 @@ dependencies = [
     "scoop:scoop.core:0.1.0",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.textmate:0.1.0",
-    "scoop:scoop.ui.editor:0.1.0",
+    "scoop:scoop.ui.editor:0.1.1",
     "scoop:scoop.window:0.1.0",
 ]
 test-dependencies = []
@@ -1103,7 +1103,7 @@ kind = "path"
 path = "../scoop.ui.editor.textmate"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.0"
+coordinate = "scoop:scoop.ui.editor:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",
@@ -1239,7 +1239,7 @@ dependencies = [
     "scoop:scoop.ui.component:0.1.1",
     "scoop:scoop.ui.editor.lsp:0.1.0",
     "scoop:scoop.ui.editor.textmate:0.1.0",
-    "scoop:scoop.ui.editor:0.1.0",
+    "scoop:scoop.ui.editor:0.1.1",
     "scoop:scoop.ui.style.shadcn:0.1.1",
     "scoop:scoop.ui.style:0.1.1",
     "scoop:scoop.ui:0.1.1",
@@ -1547,7 +1547,7 @@ dependencies = [
     "scoop:scoop.lsp:0.1.0",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor:0.1.0",
+    "scoop:scoop.ui.editor:0.1.1",
     "scoop:scoop.ui:0.1.1",
     "scoop:scoop.window:0.1.0",
 ]
@@ -1564,7 +1564,7 @@ dependencies = [
     "scoop:scoop.core:0.1.0",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.textmate:0.1.0",
-    "scoop:scoop.ui.editor:0.1.0",
+    "scoop:scoop.ui.editor:0.1.1",
     "scoop:scoop.window:0.1.0",
 ]
 test-dependencies = []
@@ -1574,7 +1574,7 @@ kind = "path"
 path = "../scoop.ui.editor.textmate"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.0"
+coordinate = "scoop:scoop.ui.editor:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",

@@ -1,0 +1,204 @@
+package scoop.examples.demo
+
+import scoop.platform.system.*
+import scoop.ui.editor.*
+import scoop.window.*
+
+internal enum Mode {
+    Normal, Insert, Select
+}
+
+internal fun EditorWindow.changeMode(next: Mode) {
+    prefix = ""
+    editor.breakUndoGroup()
+    mode = next
+    workspace.enableTyping(next == Mode.Insert)
+}
+
+/** Keep native typing and IME handling in Insert mode. Commands apply to the focused editor only. */
+internal fun EditorWindow.handleKey(key: KeyEvent): Boolean {
+    if (key.state != ElementState.Pressed || key.synthetic) return false
+    val code = when (key.physicalKey) {
+        case Code(val value) -> value
+        else -> return false
+    }
+    val mods = key.modifiers
+    val primary = if (operatingSystem == OperatingSystem.Darwin) mods.superKey else mods.control
+    if (prefix == "window" && !mods.alt && !mods.superKey) return prefixKey(code)
+    if (mods.control && code == KeyCode.KeyW) {
+        if (mode == Mode.Insert) changeMode(Mode.Normal)
+        prefix = "window"
+        return true
+    }
+    if (mods.control && code == KeyCode.Tab) {
+        workspace.cycle(if (mods.shift) -1L else 1L)
+        return true
+    }
+    if (mods.control && code == KeyCode.F4) {
+        closeTab(workspace.active, tab.buffer.key)
+        return true
+    }
+    if (editor.hasFocus &&
+        mods.control &&
+        (code == KeyCode.Space || (!primary && code == KeyCode.KeyX))
+    ) {
+        languageAction("lsp.complete")
+        return true
+    }
+    if (primary) {
+        when (code) {
+            case KeyN -> {
+                workspace.newFile();
+                changeMode(Mode.Insert)
+            }
+
+            case KeyO -> if (mods.shift) openFolder() else openFile()
+            case KeyS -> save(mods.shift)
+            case KeyW -> closeTab(workspace.active, tab.buffer.key)
+            case Backslash -> workspace.split(!mods.shift)
+
+            case KeyB -> {
+                sidebarVisible = !sidebarVisible;
+                focusEditor()
+            }
+
+            else -> return false
+        }
+        return true
+    }
+    if (!editor.hasFocus) return false
+    if (mods.alt || mods.control || mods.superKey) return false
+    if (code == KeyCode.Escape) {
+        if (editor.runAction("lsp.dismiss")) return true
+        if (prefix == "" && mode == Mode.Normal) editor.runAction("selection.cancel")
+        changeMode(Mode.Normal)
+        workspace.message = ""
+        return true
+    }
+    if (code == KeyCode.F12 || code == KeyCode.F1) {
+        languageAction(if (code == KeyCode.F12) "lsp.definition" else "lsp.hover")
+        return true
+    }
+    if (prefix != "") return prefixKey(code)
+    if (mode == Mode.Insert) return false
+    val movement = if (mode == Mode.Select) "selection." else "cursor."
+    when (code) {
+        case KeyH -> editor.runAction(movement + "left")
+        case KeyJ -> editor.runAction(movement + "down")
+        case KeyK -> editor.runAction(movement + "up")
+        case KeyL -> editor.runAction(movement + "right")
+
+        case KeyW -> {
+            if (mode == Mode.Normal) collapse(true)
+            editor.runAction("selection.wordForward")
+        }
+
+        case KeyB -> {
+            if (mode == Mode.Normal) collapse(false)
+            editor.runAction("selection.wordBackward")
+        }
+
+        case KeyV -> changeMode(if (mode == Mode.Select) Mode.Normal else Mode.Select)
+
+        case KeyI -> {
+            if (mods.shift) editor.moveToLineEdge(false) else collapse(false)
+            changeMode(Mode.Insert)
+        }
+
+        case KeyA -> {
+            if (mods.shift)
+                editor.moveToLineEdge(true)
+            else if (editor.selections.primary.range.start == editor.selections.primary.range.end)
+                editor.moveHorizontal(true)
+            else
+                collapse(true)
+            changeMode(Mode.Insert)
+        }
+
+        case KeyO -> {
+            editor
+                .editLines(
+                    if (mods.shift) CodeLineCommand.InsertAbove else CodeLineCommand.InsertBelow
+                )
+            changeMode(Mode.Insert)
+        }
+
+        case KeyX -> editor.expandLineSelection()
+
+        case KeyD -> {
+            editor.runAction("edit.delete");
+            changeMode(Mode.Normal)
+        }
+
+        case KeyC -> {
+            editor.runAction("edit.deleteSelection");
+            changeMode(Mode.Insert)
+        }
+
+        case KeyY -> editor.runAction("edit.copy")
+        case KeyP -> editor.runAction("edit.paste")
+        case KeyU -> editor.runAction(if (mods.shift) "edit.redo" else "edit.undo")
+        case Digit5 -> if (mods.shift) editor.selectAll()
+        case Slash -> if (mods.shift) help.value = true else editor.find.openPanel()
+        case KeyG -> prefix = "g"
+        case Space -> prefix = "space"
+        case BracketLeft -> prefix = "["
+        case BracketRight -> prefix = "]"
+        else ->
+            return when (key.logicalKey) {
+                case Character(_) -> true
+                else -> false
+            }
+    }
+    return true
+}
+
+private fun EditorWindow.collapse(end: Boolean) {
+    val before = editor.selections
+    val carets = Array<CodeSelection>(before.values.size) { i ->
+        val range = before.values[i].range
+        CodeSelection.caret(if (end) range.end else range.start)
+    }
+    editor.setSelections(carets, before.primaryIndex)
+}
+
+private fun EditorWindow.prefixKey(key: KeyCode): Boolean {
+    val leader = prefix
+    prefix = ""
+    when (leader) {
+        "window" ->
+            when (key) {
+                case KeyV -> workspace.split(true)
+                case KeyS -> workspace.split(false)
+                case KeyW -> workspace.nextPane()
+                case KeyQ -> workspace.merge(workspace.active)
+
+                case KeyO -> {
+                    for (pane in workspace.panes.toArray())
+                        if (pane !== workspace.active) workspace.merge(pane)
+                }
+
+                else -> Unit
+            }
+        "space" ->
+            when (key) {
+                case KeyK -> languageAction("lsp.hover")
+                case KeyF -> openFile()
+                case KeyW -> prefix = "window"
+                else -> Unit
+            }
+        "g" ->
+            when (key) {
+                case KeyD -> languageAction("lsp.definition")
+                case KeyG -> editor.runAction("cursor.documentStart")
+                case KeyE -> editor.runAction("cursor.documentEnd")
+                case KeyH -> editor.runAction("cursor.lineStart")
+                case KeyL -> editor.runAction("cursor.lineEnd")
+                case KeyN -> workspace.cycle(1L)
+                case KeyP -> workspace.cycle(-1L)
+                else -> Unit
+            }
+        "[", "]" -> if (key == KeyCode.KeyD) editor.nextDiagnostic(leader == "]")
+    }
+    return true
+}

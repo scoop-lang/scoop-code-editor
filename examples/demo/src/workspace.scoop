@@ -1,0 +1,413 @@
+package scoop.examples.demo
+
+import scoop.collections.*
+import scoop.lsp.*
+import scoop.platform.fs.*
+import scoop.textmate.*
+import scoop.ui.*
+import scoop.ui.component.*
+import scoop.ui.editor.*
+import scoop.ui.editor.lsp.*
+
+/** A file has one undo stack and at most one didOpen, regardless of how many panes show it. */
+internal class Buffer(val key: ViewKey, var name: String, var path: Path?, text: String) :
+    Closeable {
+    val document = CodeDocument(text)
+    var baseline = text
+    var binding: LspDocument? = None
+    var custom: TextMateGrammar? = None
+    val kind: Syntax get() = syntaxFor(name)
+    val syntax: String get() = custom?.scopeName ?: kind.label()
+    var listener: Closeable? = None
+    var dirty = false
+
+    public override fun close() {
+        listener?.close()
+        binding?.close()
+        document.language = None
+        custom?.close()
+    }
+}
+
+internal class Tab(val buffer: Buffer) {
+    val editor = CodeEditorState(buffer.document)
+    val view = codeEditor(editor)
+    var language: LspEditor? = None
+    fun header(): DocumentTab = DocumentTab(buffer.key, buffer.name, row {}, dirty = buffer.dirty)
+}
+
+internal class Pane(val key: ViewKey) {
+    val tabs = DocumentTabsState(DocumentTabsValue([]))
+    val entries = HashMap<ViewKey, Tab>()
+    val selected: Tab get() = entries[tabs.value.value.selected!!]!!
+
+    fun insert(tab: Tab, select: Boolean = true) {
+        entries.put(tab.buffer.key, tab)
+        tabs.insert(tab.header(), select = select)
+    }
+
+    fun refresh() {
+        val before = tabs.value.value
+        val headers = Array<DocumentTab>(before.tabs.size) { i ->
+            entries[before.tabs[i].key]!!.header()
+        }
+        tabs.replace(DocumentTabsValue(headers, before.selected))
+    }
+}
+
+internal enum Layout {
+    Leaf(Pane), Branch(Split)
+}
+
+internal val firstPanel = ViewKey.Text("first")
+
+internal val secondPanel = ViewKey.Text("second")
+
+internal class Split(
+    val key: ViewKey,
+    val sideBySide: Boolean,
+    var first: Layout,
+    var second: Layout
+) {
+    val sizes = state([ResizableSize(firstPanel, 0.5), ResizableSize(secondPanel, 0.5)])
+}
+
+// Replace just one leaf. Removing a pane promotes its sibling, retaining nested sizes and tabs.
+private fun Layout.replace(target: Pane, replacement: Layout?): Layout? = when (this) {
+    case Leaf(val pane) -> if (pane === target) replacement else Some(this)
+
+    case Branch(val branch) -> {
+        when (branch.first.replace(target, replacement)) {
+            case None -> Some(branch.second)
+            case Some(val left) ->
+                when (branch.second.replace(target, replacement)) {
+                    case None -> Some(left)
+
+                    case Some(val right) -> {
+                        branch.first = left
+                        branch.second = right
+                        Some(this)
+                    }
+                }
+        }
+    }
+}
+
+internal class Workspace(post: ((() -> Unit) -> Boolean)? = None) : Closeable {
+    private var next = 0L
+    private var untitled = 0L
+    private fun key(): ViewKey {
+        next += 1L
+        return ViewKey.Number(next)
+    }
+
+    private val grammars = Grammars()
+    val statusRevision = state(0L)
+    val servers = Servers(
+        when (post) {
+            case Some(val send) ->
+                Some(
+                    { job ->
+                        send {
+                            job()
+                            statusRevision.value += 1L
+                        }
+                    }
+                )
+            case None -> None
+        }
+    )
+    val buffers = ArrayList<Buffer>()
+    val panes = ArrayList<Pane>()
+    var active by state(Pane(key()))
+    var layout by state(Layout.Leaf(active))
+    var message by state("")
+    var folder by state<FileItem?>(None)
+    var sample: Sample? = None
+    val current: Tab get() = active.selected
+    var focus: () -> Unit = {}
+    private var acceptsText = false
+
+    fun enableTyping(value: Boolean) {
+        if (acceptsText == value) return
+        acceptsText = value
+        for (pane in panes)
+            for (tab in pane.entries.values)
+                tab.editor.textInputEnabled = value
+    }
+
+    init {
+        panes.add(active)
+    }
+
+    fun report(action: () -> Unit) {
+        message = ""
+        try {
+            action()
+        } catch (error: Exception) {
+            message = error.message ?: "操作失败"
+        }
+    }
+
+    fun start(paths: List<Path>) {
+        if (paths.size == 0L) {
+            val project = Sample()
+            sample = Some(project)
+            showFolder(project.root)
+            open(project.root.child("src/main.scoop"))
+            val main = current
+            open(project.root.child("src/stars.scoop"))
+            open(project.root.child("Cone.toml"))
+            show(main.buffer)
+            val calls = findLiteral(main.buffer.document.snapshot(), "visibleStars")
+            if (calls.size > 0L)
+                main.editor.setSelections([CodeSelection.caret(calls[0L].start + 1L)])
+        } else {
+            for (path in paths)
+                report {
+                    val file = path.canonicalize()
+                    if (file.metadata().kind == FileKind.Directory)
+                        showFolder(file)
+                    else {
+                        open(file)
+                        if (folder?.directory == None) showFolder(file.parent!!.projectRoot())
+                    }
+                }
+        }
+        if (buffers.size == 0L) newFile()
+    }
+
+    fun showFolder(path: Path) {
+        val root = FileItem(path, true)
+        root.expand()
+        for (file in root.children!!)
+            if (file.directory && file.name == "src") file.expand()
+        folder = Some(root)
+    }
+
+    fun newFile() {
+        untitled += 1L
+        create(Buffer(key(), f"Untitled-${untitled}.scoop", None, ""))
+    }
+
+    private fun create(buffer: Buffer) {
+        buffer.document.language = grammars.language(buffer.kind)
+        buffer.listener = Some(
+            buffer
+                .document
+                .onChange { _ ->
+                    if (buffer.dirty != buffer.document.isModified) refresh(buffer)
+                    statusRevision.value += 1L
+                }
+        )
+        buffers.add(buffer)
+        connect(buffer)
+        show(buffer)
+    }
+
+    private fun refresh(buffer: Buffer) {
+        buffer.dirty = buffer.document.isModified
+        for (pane in panes)
+            if (pane.entries.containsKey(buffer.key)) pane.refresh()
+        statusRevision.value += 1L
+    }
+
+    fun open(file: Path) {
+        val path = file.canonicalize()
+        for (buffer in buffers)
+            if (buffer.path == Some(path)) {
+                show(buffer)
+                return
+            }
+        create(Buffer(key(), path.fileName!!.decodeUtf8Lossy(), Some(path), readSource(path)))
+    }
+
+    fun show(buffer: Buffer) {
+        if (active.entries.containsKey(buffer.key))
+            active.tabs.select(buffer.key)
+        else
+            active.insert(createTab(buffer))
+        focus()
+    }
+
+    private fun createTab(buffer: Buffer): Tab {
+        val tab = Tab(buffer)
+        tab.editor.textInputEnabled = acceptsText
+        tab.editor.options = editorOptions()
+        tab.editor.onSelectionChange { _ -> statusRevision.value += 1L }
+        attach(tab)
+        return tab
+    }
+
+    private fun connect(buffer: Buffer) {
+        val file = buffer.path ?: return
+        if (buffer.kind != Syntax.Scoop) return
+        try {
+            buffer.binding = servers.bind(file, buffer.document)
+        } catch (error: Exception) {
+            message = error.message ?: "无法连接语言服务"
+        }
+    }
+
+    private fun attach(tab: Tab) {
+        tab.language = None
+        val binding = tab.buffer.binding ?: return
+        if (binding.isClosed) return
+        tab.language = Some(
+            LspEditor
+                .attach(
+                    binding,
+                    tab.editor,
+                    Some(
+                        { locations, encoding ->
+                            if (current === tab) report { jump(locations[0L], encoding) }
+                        }
+                    )
+                )
+        )
+    }
+
+    private fun jump(location: LspLocation, encoding: LspEncoding) {
+        open(localFile(location.uri))
+        val editor = current.editor
+        val range = editor.document.snapshot().lspRange(location.range, encoding) ?:
+            throw IllegalArgumentException(Some("无效的定义位置"))
+        editor.setSelections([CodeSelection.offsets(range.start, range.end)])
+        editor.revealRange(range, true)
+    }
+
+    fun loadGrammar(buffer: Buffer, file: Path) {
+        val grammar = TextMateGrammar.loadJson(readSource(file), sourceName = file.display())
+        val old = buffer.custom
+        buffer.document.language = grammars.language(buffer.kind, Some(grammar))
+        buffer.custom = Some(grammar)
+        old?.close()
+        refresh(buffer)
+    }
+
+    fun save(buffer: Buffer, target: Path) {
+        val path = if (target.exists())
+            target.canonicalize()
+        else
+            target.parent!!.canonicalize().resolve(Path.fromOsString(target.fileName!!))
+        if (sample?.contains(path) == Some(true))
+            throw IllegalArgumentException(Some("请保存到临时示例目录以外"))
+        for (other in buffers)
+            if (other !== buffer && other.path == Some(path))
+                throw IllegalArgumentException(Some("该文件已在其他标签中打开"))
+        val same = buffer.path == Some(path)
+        buffer.baseline = saveSource(
+            buffer.document,
+            path,
+            if (same) Some(buffer.baseline) else None
+        )
+        if (!same) {
+            buffer.binding?.close()
+            buffer.binding = None
+            buffer.path = Some(path)
+            buffer.name = path.fileName!!.decodeUtf8Lossy()
+            buffer.document.language = grammars.language(buffer.kind, buffer.custom)
+            connect(buffer)
+            for (pane in panes) {
+                val tab = pane.entries[buffer.key] ?: continue
+                attach(tab)
+            }
+        }
+        buffer.binding?.saved()
+        refresh(buffer)
+    }
+
+    fun split(sideBySide: Boolean) {
+        val origin = current
+        val pane = Pane(key())
+        val tab = createTab(origin.buffer)
+        val selections = origin.editor.selections
+        tab.editor.options = origin.editor.options
+        tab.editor.setSelections(selections.values, selections.primaryIndex)
+        tab.editor.revealRange(selections.primary.range)
+        pane.insert(tab)
+        val branch = Split(key(), sideBySide, Layout.Leaf(active), Layout.Leaf(pane))
+        layout = layout.replace(active, Some(Layout.Branch(branch)))!!
+        panes.add(pane)
+        active = pane
+        focus()
+    }
+
+    fun nextPane() {
+        for (i in 0L..<panes.size)
+            if (panes[i] === active) {
+                active = panes[(i + 1L) % panes.size]
+                break
+            }
+        focus()
+    }
+
+    fun cycle(step: Long) {
+        val value = active.tabs.value.value
+        val pos = value.indexOf(value.selected!!)!!
+        active.tabs.select(value.tabs[(pos + value.tabs.size + step) % value.tabs.size].key)
+        focus()
+    }
+
+    /** Closing a pane keeps every unique buffer available, including unsaved files. */
+    fun merge(pane: Pane) {
+        if (panes.size < 2L) return
+        val destination = if (pane !== active)
+            active
+        else if (panes[0L] === pane) panes[1L] else panes[0L]
+        for (header in pane.tabs.value.value.tabs) {
+            val tab = pane.entries[header.key]!!
+            if (destination.entries.containsKey(header.key))
+                tab.editor.close()
+            else
+                destination.insert(tab, false)
+        }
+        layout = layout.replace(pane, None)!!
+        for (i in 0L..<panes.size)
+            if (panes[i] === pane) {
+                panes.removeAt(i)
+                break
+            }
+        active = destination
+        focus()
+    }
+
+    fun lastView(buffer: Buffer): Boolean {
+        var count = 0
+        for (pane in panes)
+            if (pane.entries.containsKey(buffer.key)) count += 1
+        return count == 1
+    }
+
+    fun closeTab(pane: Pane, key: ViewKey) {
+        val tab = pane.entries.remove(key) ?: return
+        pane.tabs.close(key)
+        tab.editor.close()
+        var inUse = false
+        for (peer in panes)
+            if (peer.entries.containsKey(key)) inUse = true
+        if (!inUse) {
+            for (i in 0L..<buffers.size)
+                if (buffers[i] === tab.buffer) {
+                    buffers.removeAt(i)
+                    break
+                }
+            tab.buffer.close()
+        }
+        if (pane.entries.size == 0L) {
+            if (panes.size > 1L) merge(pane) else newFile()
+        }
+        focus()
+    }
+
+    public override fun close() {
+        for (pane in panes)
+            for (tab in pane.entries.values)
+                tab.editor.close()
+        for (buffer in buffers)
+            buffer.close()
+        servers.close()
+        grammars.close()
+        sample?.close()
+    }
+}

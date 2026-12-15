@@ -1,0 +1,260 @@
+package scoop.examples.demo
+
+import scoop.platform.fs.Path
+import scoop.platform.system.OsString
+import scoop.ui.*
+import scoop.ui.component.*
+import scoop.ui.editor.*
+import scoop.ui.editor.lsp.*
+import scoop.window.*
+
+internal class EditorWindow(val workspace: Workspace, scope: ComponentScope) : Component(scope) {
+    private val files = scope.fileDialogController()
+    private val owner = DialogTarget.Owner(scope.nativeWindow)
+    val confirm = state(false)
+    val help = state(false)
+    var question = ""
+    var discard: () -> Unit = {}
+    var sidebarVisible by state(true)
+    var mode by state(Mode.Normal)
+    var prefix by state("")
+    val widths = state([ResizableSize(firstPanel, 0.18), ResizableSize(secondPanel, 0.82)])
+    val tab: Tab get() = workspace.current
+    val editor: CodeEditorState get() = tab.editor
+    val locked: Boolean
+        get() = files.isPending || confirm.value || help.value || workspace.servers.stopping
+
+    init {
+        workspace.focus = { focusEditor() }
+        scope.input.captureHandler = { context, event ->
+            when (event) {
+                case Keyboard(val key) -> {
+                    if (!locked && handleKey(key)) context.consume()
+                }
+
+                else -> Unit
+            }
+        }
+    }
+
+    private var pendingFocus: Closeable? = None
+
+    fun focusEditor() {
+        prefix = ""
+        pendingFocus?.close()
+        pendingFocus = None
+        val target = editor
+        val proxy = scope.application.proxy()
+        // A split or tab change can replace the whole view before its first frame.
+        pendingFocus = Some(
+            target
+                .onViewportChange { _ ->
+                    pendingFocus?.close()
+                    pendingFocus = None
+                    proxy
+                        .post { _ ->
+                            if (scope.isMounted && !locked && editor === target)
+                                target.requestFocus()
+                        }
+                }
+        )
+        proxy
+            .post { _ ->
+                if (scope.isMounted && !locked && editor === target && target.requestFocus()) {
+                    pendingFocus?.close()
+                    pendingFocus = None
+                }
+            }
+    }
+
+    fun openFile() {
+        files
+            .openFiles(
+                owner,
+                { result ->
+                    when (result) {
+                        case Accepted(val paths) -> {
+                            for (path in paths)
+                                workspace.report { workspace.open(path) }
+                        }
+
+                        case Failed(val error) -> workspace.message = error.message ?: "无法选择文件"
+                        case Cancelled(_) -> Unit
+                    }
+                    focusEditor()
+                },
+                OpenFileOptions(title = Some("打开文件"))
+            )
+    }
+
+    fun openFolder() {
+        files
+            .selectDirectory(
+                owner,
+                { result ->
+                    when (result) {
+                        case Accepted(val path) ->
+                            workspace
+                                .report {
+                                    workspace.showFolder(path)
+                                    sidebarVisible = true
+                                }
+                        case Failed(val error) -> workspace.message = error.message ?: "无法选择文件夹"
+                        case Cancelled(_) -> Unit
+                    }
+                    focusEditor()
+                },
+                DirectoryDialogOptions(title = Some("打开文件夹"))
+            )
+    }
+
+    fun grammar() {
+        val buffer = tab.buffer
+        files
+            .openFile(
+                owner,
+                { result ->
+                    when (result) {
+                        case Accepted(val path) ->
+                            workspace.report { workspace.loadGrammar(buffer, path) }
+                        case Failed(val error) -> workspace.message = error.message ?: "无法选择语法文件"
+                        case Cancelled(_) -> Unit
+                    }
+                    focusEditor()
+                },
+                OpenFileOptions(
+                    title = Some("为当前文档加载 TextMate 语法"),
+                    types = FileTypes.Extensions(["json"])
+                )
+            )
+    }
+
+    fun save(asNew: Boolean = false) {
+        val buffer = tab.buffer
+        val path = buffer.path
+        if (!asNew && path != None && workspace.sample?.contains(path!!) != Some(true)) {
+            workspace.report { workspace.save(buffer, path!!) }
+            focusEditor()
+            return
+        }
+        files
+            .saveFile(
+                owner,
+                { result ->
+                    when (result) {
+                        case Accepted(val file) -> workspace.report { workspace.save(buffer, file) }
+                        case Failed(val error) -> workspace.message = error.message ?: "无法选择保存位置"
+                        case Cancelled(_) -> Unit
+                    }
+                    focusEditor()
+                },
+                SaveFileOptions(
+                    title = Some("另存为"),
+                    suggestedName = Some(OsString.fromString(buffer.name))
+                )
+            )
+    }
+
+    fun closeTab(pane: Pane, key: ViewKey) {
+        if (locked) return
+        val buffer = pane.entries[key]!!.buffer
+        if (buffer.dirty && workspace.lastView(buffer)) {
+            question = f"放弃对「${buffer.name}」的修改并关闭标签页？"
+            discard = { workspace.closeTab(pane, key) }
+            confirm.value = true
+        } else
+            workspace.closeTab(pane, key)
+    }
+
+    fun quit() {
+        if (locked) return
+        var changed = 0L
+        for (buffer in workspace.buffers)
+            if (buffer.dirty) changed += 1L
+        if (changed > 0L) {
+            question = f"有 ${changed} 个文件尚未保存。放弃这些修改并退出？"
+            discard = { exit() }
+            confirm.value = true
+        } else
+            exit()
+    }
+
+    private fun exit() {
+        val proxy = scope.application.proxy()
+        workspace
+            .servers
+            .shutdown {
+                proxy.requestExit();
+                Unit
+            }
+    }
+
+    fun languageAction(id: String) {
+        val active = tab
+        workspace.message = ""
+        active.editor.requestFocus()
+        val handled = if (id == "folds")
+            active.buffer.binding?.refreshFolds() == Some(true)
+        else
+            active.editor.runAction(id)
+        if (!handled) workspace.message = "当前文档的语言服务不可用或不支持此操作"
+    }
+
+    public override fun render(): View = editorWindow()
+}
+
+private class Demo(private val paths: Array<Path>) : Closeable {
+    private var session: Workspace? = None
+    private var ui: EditorWindow? = None
+
+    fun run() {
+        UiHost(onRootError = { _, error -> throw error }) { host, app, event ->
+            when (event) {
+                case Resumed ->
+                    if (session?.panes?.size == None) {
+                        val proxy = app.proxy()
+                        val workspace = Workspace(Some(proxy.lspDispatcher()))
+                        session = Some(workspace)
+                        workspace.start(paths)
+                        val window = app
+                            .createWindow(
+                                windowAttributes {
+                                    title = "Scoop Code"
+                                    size = LogicalSize(1180.0, 766.0)
+                                    constraints = WindowSizeConstraints(
+                                        min = Some(LogicalSize(780.0, 440.0))
+                                    )
+                                    theme = Some(Theme.Dark)
+                                }
+                            )
+                        host
+                            .attach(
+                                window,
+                                { scope ->
+                                    val root = EditorWindow(workspace, scope)
+                                    ui = Some(root)
+                                    root
+                                }
+                            )
+                        window.requestFocus()
+                        workspace.focus()
+                    }
+                case Window(_, WindowEvent.CloseRequested) -> ui?.quit()
+                case ExitRequested(_) -> ui?.quit()
+                else -> Unit
+            }
+        }
+            .use { host -> Application().run(host) }
+    }
+
+    public override fun close() {
+        session?.close()
+    }
+}
+
+fun main(args: Array<String>) {
+    val paths = Array<Path>(args.size - 1L) { i -> Path.fromString(args[i + 1L]) }
+    context(demoTheme()) {
+        Demo(paths).use { demo -> demo.run() }
+    }
+}
