@@ -68,18 +68,20 @@ jobs:
             libegl-dev libgles-dev libgl1-mesa-dri libfontconfig-dev libfreetype-dev \
             libx11-dev libxkbcommon-dev fonts-dejavu fonts-noto-cjk fonts-noto-color-emoji \
             dbus-x11 at-spi2-core gir1.2-atspi-2.0 python3-gi xvfb xauth xdotool openbox x11-utils
-      - name: Resolve dependencies for the installed Scoop toolchain
+      - name: Resolve dependencies and fetch native archives
         run: |
-          resolve_dependencies() {
+          prepare_dependencies() {
             for delay in 0 5 15; do
               sleep "$delay"
-              if "$DRIVER" pm resolve "$@"; then return 0; fi
+              if "$DRIVER" pm resolve "$@" && "$DRIVER" pm fetch --locked "$@"; then
+                return 0
+              fi
             done
             return 1
           }
-          resolve_dependencies --purpose test
-          resolve_dependencies --examples
-          resolve_dependencies --examples --purpose test
+          prepare_dependencies --purpose test
+          prepare_dependencies --examples
+          prepare_dependencies --examples --purpose test
       - name: Check source formatting
         run: git ls-files -z -- '*.scoop' | xargs -0 "$DRIVER" fmt --check
       - name: Check the editor
