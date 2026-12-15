@@ -204,4 +204,4 @@ Linux 和 Windows 的原生协议用例需要一个独立客户端。先运行�
 
 [Release](.github/workflows/release.yml) 仅在推送 `scoop/scoop.ui.editor/v版本号` 标签时发布。先将改动合入 `main`，再为已验收的提交打标签。发布流程复用同一提交成功的 `main` CI，无匹配记录时重跑。手动运行时只生成可下载的 `registry-candidate`，不读取发布凭据。
 
-候选包来自 Git 快照。Scoop PM 打包后核对坐标和标签，在模拟 S3 桶中验证上传、重试和冲突。只有正式发布作业会读取仓库 secrets `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY` 和 variables `R2_ENDPOINT_URL`、`R2_BUCKET_NAME`。上传后更新[主库索引](https://registry.scoop-lang.org/packages/scoop/scoop.ui.editor.json)和 registry 首页。四个扩展库在各自的 Cone 中维护。
+候选包来自 Git 快照。Scoop PM 打包后核对坐标和标签，在模拟 S3 桶中验证上传、重试和冲突。只有正式发布作业会读取仓库 secrets `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY` 和 variables `R2_ENDPOINT_URL`、`R2_BUCKET_NAME`。上传后更新[主库索引](https://registry.scoop-lang.org/packages/scoop/scoop.ui.editor.json)和 Registry 的 `packages.json` 包目录，保留手动部署的 `index.html`。四个扩展库在各自的 Cone 中维护。
