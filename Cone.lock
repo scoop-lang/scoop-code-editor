@@ -4,7 +4,7 @@ format = 2
 root = "."
 purpose = "test"
 target = "aarch64-apple-darwin"
-root-coordinate = "scoop:scoop.ui.editor:0.1.1"
+root-coordinate = "scoop:scoop.ui.editor:0.1.2"
 
 [[resolutions.nodes]]
 coordinate = "scoop:scoop.charset:0.1.0"
@@ -246,7 +246,7 @@ archive = "archives/scoop/scoop.ui.component/0.1.0.tar.zst"
 sha256 = "5b8d023a31e1e37263ecb6dbedab705be3f403f3d0c6d5bb516a9f14e994c599"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.0",
@@ -374,7 +374,7 @@ sha256 = "7857bc172aa2e2eeaaa4439a74c1d706cb47140810102daf8d4d11a466ecc4bc"
 root = "."
 purpose = "test"
 target = "x86_64-pc-windows-msvc-ucrt"
-root-coordinate = "scoop:scoop.ui.editor:0.1.1"
+root-coordinate = "scoop:scoop.ui.editor:0.1.2"
 
 [[resolutions.nodes]]
 coordinate = "scoop:scoop.charset:0.1.1"
@@ -616,7 +616,7 @@ archive = "archives/scoop/scoop.ui.component/0.1.1.tar.zst"
 sha256 = "6e67bf8d0ac7b94160fd82810624f8d2b0a64643b3580149eb27d21286184ba0"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",
@@ -744,7 +744,7 @@ sha256 = "7857bc172aa2e2eeaaa4439a74c1d706cb47140810102daf8d4d11a466ecc4bc"
 root = "."
 purpose = "test"
 target = "x86_64-unknown-linux-gnu"
-root-coordinate = "scoop:scoop.ui.editor:0.1.1"
+root-coordinate = "scoop:scoop.ui.editor:0.1.2"
 
 [[resolutions.nodes]]
 coordinate = "scoop:scoop.charset:0.1.1"
@@ -986,7 +986,7 @@ archive = "archives/scoop/scoop.ui.component/0.1.1.tar.zst"
 sha256 = "6e67bf8d0ac7b94160fd82810624f8d2b0a64643b3580149eb27d21286184ba0"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",
@@ -1126,15 +1126,15 @@ dependencies = [
     "scoop:scoop.graphics.text:0.1.0",
     "scoop:scoop.graphics:0.1.0",
     "scoop:scoop.icons.lucide:0.1.0",
-    "scoop:scoop.lsp:0.1.0",
+    "scoop:scoop.lsp:0.1.1",
     "scoop:scoop.platform:0.1.0",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.surface:0.1.0",
-    "scoop:scoop.textmate:0.1.0",
+    "scoop:scoop.textmate:0.1.1",
     "scoop:scoop.ui.component:0.1.0",
-    "scoop:scoop.ui.editor.lsp:0.1.0",
-    "scoop:scoop.ui.editor.textmate:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor.lsp:0.1.1",
+    "scoop:scoop.ui.editor.textmate:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.0",
     "scoop:scoop.ui.style:0.1.0",
     "scoop:scoop.ui:0.1.0",
@@ -1276,7 +1276,7 @@ archive = "archives/scoop/scoop.json/0.1.0.tar.zst"
 sha256 = "1f257e191d18dff46d8ed6d057aa5f1171d78166a32fc2acf30bd5be6bc8e01e"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.lsp:0.1.0"
+coordinate = "scoop:scoop.lsp:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -1382,7 +1382,7 @@ archive = "archives/scoop/scoop.text.backend/0.1.0.tar.zst"
 sha256 = "ab8e9b97a6555f9bbaccd938862e49faa6aa9718cb2c6563ed152fca42b38a94"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.textmate:0.1.0"
+coordinate = "scoop:scoop.textmate:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -1423,16 +1423,16 @@ archive = "archives/scoop/scoop.ui.component/0.1.0.tar.zst"
 sha256 = "5b8d023a31e1e37263ecb6dbedab705be3f403f3d0c6d5bb516a9f14e994c599"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor.lsp:0.1.0"
+coordinate = "scoop:scoop.ui.editor.lsp:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
     "scoop:scoop.graphics.text:0.1.0",
     "scoop:scoop.graphics:0.1.0",
-    "scoop:scoop.lsp:0.1.0",
+    "scoop:scoop.lsp:0.1.1",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui:0.1.0",
     "scoop:scoop.window:0.1.0",
 ]
@@ -1443,13 +1443,13 @@ kind = "path"
 path = "extensions/scoop.ui.editor.lsp"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor.textmate:0.1.0"
+coordinate = "scoop:scoop.ui.editor.textmate:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
     "scoop:scoop.std:0.1.0",
-    "scoop:scoop.textmate:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.textmate:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.window:0.1.0",
 ]
 test-dependencies = []
@@ -1459,7 +1459,7 @@ kind = "path"
 path = "extensions/scoop.ui.editor.textmate"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.0",
@@ -1592,15 +1592,15 @@ dependencies = [
     "scoop:scoop.graphics.text:0.1.1",
     "scoop:scoop.graphics:0.1.1",
     "scoop:scoop.icons.lucide:0.1.1",
-    "scoop:scoop.lsp:0.1.0",
+    "scoop:scoop.lsp:0.1.1",
     "scoop:scoop.platform:0.1.0",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.surface:0.1.1",
-    "scoop:scoop.textmate:0.1.0",
+    "scoop:scoop.textmate:0.1.1",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor.lsp:0.1.0",
-    "scoop:scoop.ui.editor.textmate:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor.lsp:0.1.1",
+    "scoop:scoop.ui.editor.textmate:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.1",
     "scoop:scoop.ui.style:0.1.1",
     "scoop:scoop.ui:0.1.1",
@@ -1742,7 +1742,7 @@ archive = "archives/scoop/scoop.json/0.1.0.tar.zst"
 sha256 = "1f257e191d18dff46d8ed6d057aa5f1171d78166a32fc2acf30bd5be6bc8e01e"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.lsp:0.1.0"
+coordinate = "scoop:scoop.lsp:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -1848,7 +1848,7 @@ archive = "archives/scoop/scoop.text.backend/0.1.1.tar.zst"
 sha256 = "6bb4e200aec9f5bc663a9cf8d80ab2dff733a30599a22d0ef3e50ae02ffd58ee"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.textmate:0.1.0"
+coordinate = "scoop:scoop.textmate:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -1889,16 +1889,16 @@ archive = "archives/scoop/scoop.ui.component/0.1.1.tar.zst"
 sha256 = "6e67bf8d0ac7b94160fd82810624f8d2b0a64643b3580149eb27d21286184ba0"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor.lsp:0.1.0"
+coordinate = "scoop:scoop.ui.editor.lsp:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
     "scoop:scoop.graphics.text:0.1.1",
     "scoop:scoop.graphics:0.1.1",
-    "scoop:scoop.lsp:0.1.0",
+    "scoop:scoop.lsp:0.1.1",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui:0.1.1",
     "scoop:scoop.window:0.1.0",
 ]
@@ -1909,13 +1909,13 @@ kind = "path"
 path = "extensions/scoop.ui.editor.lsp"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor.textmate:0.1.0"
+coordinate = "scoop:scoop.ui.editor.textmate:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
     "scoop:scoop.std:0.1.0",
-    "scoop:scoop.textmate:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.textmate:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.window:0.1.0",
 ]
 test-dependencies = []
@@ -1925,7 +1925,7 @@ kind = "path"
 path = "extensions/scoop.ui.editor.textmate"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",
@@ -2058,15 +2058,15 @@ dependencies = [
     "scoop:scoop.graphics.text:0.1.1",
     "scoop:scoop.graphics:0.1.1",
     "scoop:scoop.icons.lucide:0.1.1",
-    "scoop:scoop.lsp:0.1.0",
+    "scoop:scoop.lsp:0.1.1",
     "scoop:scoop.platform:0.1.0",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.surface:0.1.1",
-    "scoop:scoop.textmate:0.1.0",
+    "scoop:scoop.textmate:0.1.1",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor.lsp:0.1.0",
-    "scoop:scoop.ui.editor.textmate:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor.lsp:0.1.1",
+    "scoop:scoop.ui.editor.textmate:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.1",
     "scoop:scoop.ui.style:0.1.1",
     "scoop:scoop.ui:0.1.1",
@@ -2208,7 +2208,7 @@ archive = "archives/scoop/scoop.json/0.1.0.tar.zst"
 sha256 = "1f257e191d18dff46d8ed6d057aa5f1171d78166a32fc2acf30bd5be6bc8e01e"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.lsp:0.1.0"
+coordinate = "scoop:scoop.lsp:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -2314,7 +2314,7 @@ archive = "archives/scoop/scoop.text.backend/0.1.1.tar.zst"
 sha256 = "6bb4e200aec9f5bc663a9cf8d80ab2dff733a30599a22d0ef3e50ae02ffd58ee"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.textmate:0.1.0"
+coordinate = "scoop:scoop.textmate:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -2355,16 +2355,16 @@ archive = "archives/scoop/scoop.ui.component/0.1.1.tar.zst"
 sha256 = "6e67bf8d0ac7b94160fd82810624f8d2b0a64643b3580149eb27d21286184ba0"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor.lsp:0.1.0"
+coordinate = "scoop:scoop.ui.editor.lsp:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
     "scoop:scoop.graphics.text:0.1.1",
     "scoop:scoop.graphics:0.1.1",
-    "scoop:scoop.lsp:0.1.0",
+    "scoop:scoop.lsp:0.1.1",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui:0.1.1",
     "scoop:scoop.window:0.1.0",
 ]
@@ -2375,13 +2375,13 @@ kind = "path"
 path = "extensions/scoop.ui.editor.lsp"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor.textmate:0.1.0"
+coordinate = "scoop:scoop.ui.editor.textmate:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
     "scoop:scoop.std:0.1.0",
-    "scoop:scoop.textmate:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.textmate:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.window:0.1.0",
 ]
 test-dependencies = []
@@ -2391,7 +2391,7 @@ kind = "path"
 path = "extensions/scoop.ui.editor.textmate"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",
@@ -2525,15 +2525,15 @@ dependencies = [
     "scoop:scoop.graphics.text:0.1.0",
     "scoop:scoop.graphics:0.1.0",
     "scoop:scoop.icons.lucide:0.1.0",
-    "scoop:scoop.lsp:0.1.0",
+    "scoop:scoop.lsp:0.1.1",
     "scoop:scoop.platform:0.1.0",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.surface:0.1.0",
-    "scoop:scoop.textmate:0.1.0",
+    "scoop:scoop.textmate:0.1.1",
     "scoop:scoop.ui.component:0.1.0",
-    "scoop:scoop.ui.editor.lsp:0.1.0",
-    "scoop:scoop.ui.editor.textmate:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor.lsp:0.1.1",
+    "scoop:scoop.ui.editor.textmate:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.0",
     "scoop:scoop.ui.style:0.1.0",
     "scoop:scoop.ui:0.1.0",
@@ -2675,7 +2675,7 @@ archive = "archives/scoop/scoop.json/0.1.0.tar.zst"
 sha256 = "1f257e191d18dff46d8ed6d057aa5f1171d78166a32fc2acf30bd5be6bc8e01e"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.lsp:0.1.0"
+coordinate = "scoop:scoop.lsp:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -2791,7 +2791,7 @@ archive = "archives/scoop/scoop.text.backend/0.1.0.tar.zst"
 sha256 = "ab8e9b97a6555f9bbaccd938862e49faa6aa9718cb2c6563ed152fca42b38a94"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.textmate:0.1.0"
+coordinate = "scoop:scoop.textmate:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -2832,16 +2832,16 @@ archive = "archives/scoop/scoop.ui.component/0.1.0.tar.zst"
 sha256 = "5b8d023a31e1e37263ecb6dbedab705be3f403f3d0c6d5bb516a9f14e994c599"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor.lsp:0.1.0"
+coordinate = "scoop:scoop.ui.editor.lsp:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
     "scoop:scoop.graphics.text:0.1.0",
     "scoop:scoop.graphics:0.1.0",
-    "scoop:scoop.lsp:0.1.0",
+    "scoop:scoop.lsp:0.1.1",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui:0.1.0",
     "scoop:scoop.window:0.1.0",
 ]
@@ -2852,13 +2852,13 @@ kind = "path"
 path = "extensions/scoop.ui.editor.lsp"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor.textmate:0.1.0"
+coordinate = "scoop:scoop.ui.editor.textmate:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
     "scoop:scoop.std:0.1.0",
-    "scoop:scoop.textmate:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.textmate:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.window:0.1.0",
 ]
 test-dependencies = []
@@ -2868,7 +2868,7 @@ kind = "path"
 path = "extensions/scoop.ui.editor.textmate"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.0",
@@ -3001,15 +3001,15 @@ dependencies = [
     "scoop:scoop.graphics.text:0.1.1",
     "scoop:scoop.graphics:0.1.1",
     "scoop:scoop.icons.lucide:0.1.1",
-    "scoop:scoop.lsp:0.1.0",
+    "scoop:scoop.lsp:0.1.1",
     "scoop:scoop.platform:0.1.0",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.surface:0.1.1",
-    "scoop:scoop.textmate:0.1.0",
+    "scoop:scoop.textmate:0.1.1",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor.lsp:0.1.0",
-    "scoop:scoop.ui.editor.textmate:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor.lsp:0.1.1",
+    "scoop:scoop.ui.editor.textmate:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.1",
     "scoop:scoop.ui.style:0.1.1",
     "scoop:scoop.ui:0.1.1",
@@ -3151,7 +3151,7 @@ archive = "archives/scoop/scoop.json/0.1.0.tar.zst"
 sha256 = "1f257e191d18dff46d8ed6d057aa5f1171d78166a32fc2acf30bd5be6bc8e01e"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.lsp:0.1.0"
+coordinate = "scoop:scoop.lsp:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -3267,7 +3267,7 @@ archive = "archives/scoop/scoop.text.backend/0.1.1.tar.zst"
 sha256 = "6bb4e200aec9f5bc663a9cf8d80ab2dff733a30599a22d0ef3e50ae02ffd58ee"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.textmate:0.1.0"
+coordinate = "scoop:scoop.textmate:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -3308,16 +3308,16 @@ archive = "archives/scoop/scoop.ui.component/0.1.1.tar.zst"
 sha256 = "6e67bf8d0ac7b94160fd82810624f8d2b0a64643b3580149eb27d21286184ba0"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor.lsp:0.1.0"
+coordinate = "scoop:scoop.ui.editor.lsp:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
     "scoop:scoop.graphics.text:0.1.1",
     "scoop:scoop.graphics:0.1.1",
-    "scoop:scoop.lsp:0.1.0",
+    "scoop:scoop.lsp:0.1.1",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui:0.1.1",
     "scoop:scoop.window:0.1.0",
 ]
@@ -3328,13 +3328,13 @@ kind = "path"
 path = "extensions/scoop.ui.editor.lsp"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor.textmate:0.1.0"
+coordinate = "scoop:scoop.ui.editor.textmate:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
     "scoop:scoop.std:0.1.0",
-    "scoop:scoop.textmate:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.textmate:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.window:0.1.0",
 ]
 test-dependencies = []
@@ -3344,7 +3344,7 @@ kind = "path"
 path = "extensions/scoop.ui.editor.textmate"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",
@@ -3477,15 +3477,15 @@ dependencies = [
     "scoop:scoop.graphics.text:0.1.1",
     "scoop:scoop.graphics:0.1.1",
     "scoop:scoop.icons.lucide:0.1.1",
-    "scoop:scoop.lsp:0.1.0",
+    "scoop:scoop.lsp:0.1.1",
     "scoop:scoop.platform:0.1.0",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.surface:0.1.1",
-    "scoop:scoop.textmate:0.1.0",
+    "scoop:scoop.textmate:0.1.1",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor.lsp:0.1.0",
-    "scoop:scoop.ui.editor.textmate:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor.lsp:0.1.1",
+    "scoop:scoop.ui.editor.textmate:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.1",
     "scoop:scoop.ui.style:0.1.1",
     "scoop:scoop.ui:0.1.1",
@@ -3627,7 +3627,7 @@ archive = "archives/scoop/scoop.json/0.1.0.tar.zst"
 sha256 = "1f257e191d18dff46d8ed6d057aa5f1171d78166a32fc2acf30bd5be6bc8e01e"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.lsp:0.1.0"
+coordinate = "scoop:scoop.lsp:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -3743,7 +3743,7 @@ archive = "archives/scoop/scoop.text.backend/0.1.1.tar.zst"
 sha256 = "6bb4e200aec9f5bc663a9cf8d80ab2dff733a30599a22d0ef3e50ae02ffd58ee"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.textmate:0.1.0"
+coordinate = "scoop:scoop.textmate:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -3784,16 +3784,16 @@ archive = "archives/scoop/scoop.ui.component/0.1.1.tar.zst"
 sha256 = "6e67bf8d0ac7b94160fd82810624f8d2b0a64643b3580149eb27d21286184ba0"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor.lsp:0.1.0"
+coordinate = "scoop:scoop.ui.editor.lsp:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
     "scoop:scoop.graphics.text:0.1.1",
     "scoop:scoop.graphics:0.1.1",
-    "scoop:scoop.lsp:0.1.0",
+    "scoop:scoop.lsp:0.1.1",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui:0.1.1",
     "scoop:scoop.window:0.1.0",
 ]
@@ -3804,13 +3804,13 @@ kind = "path"
 path = "extensions/scoop.ui.editor.lsp"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor.textmate:0.1.0"
+coordinate = "scoop:scoop.ui.editor.textmate:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
     "scoop:scoop.std:0.1.0",
-    "scoop:scoop.textmate:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.textmate:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.window:0.1.0",
 ]
 test-dependencies = []
@@ -3820,7 +3820,7 @@ kind = "path"
 path = "extensions/scoop.ui.editor.textmate"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",
@@ -3957,7 +3957,7 @@ dependencies = [
     "scoop:scoop.regex:0.1.0",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.0",
     "scoop:scoop.ui.style:0.1.0",
     "scoop:scoop.ui:0.1.0",
@@ -4199,7 +4199,7 @@ archive = "archives/scoop/scoop.ui.component/0.1.0.tar.zst"
 sha256 = "5b8d023a31e1e37263ecb6dbedab705be3f403f3d0c6d5bb516a9f14e994c599"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.0",
@@ -4319,7 +4319,7 @@ dependencies = [
     "scoop:scoop.regex:0.1.1",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.1",
     "scoop:scoop.ui.style:0.1.1",
     "scoop:scoop.ui:0.1.1",
@@ -4561,7 +4561,7 @@ archive = "archives/scoop/scoop.ui.component/0.1.1.tar.zst"
 sha256 = "6e67bf8d0ac7b94160fd82810624f8d2b0a64643b3580149eb27d21286184ba0"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",
@@ -4681,7 +4681,7 @@ dependencies = [
     "scoop:scoop.regex:0.1.1",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.1",
     "scoop:scoop.ui.style:0.1.1",
     "scoop:scoop.ui:0.1.1",
@@ -4923,7 +4923,7 @@ archive = "archives/scoop/scoop.ui.component/0.1.1.tar.zst"
 sha256 = "6e67bf8d0ac7b94160fd82810624f8d2b0a64643b3580149eb27d21286184ba0"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",
@@ -5044,7 +5044,7 @@ dependencies = [
     "scoop:scoop.regex:0.1.0",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.0",
     "scoop:scoop.ui.style:0.1.0",
     "scoop:scoop.ui:0.1.0",
@@ -5296,7 +5296,7 @@ archive = "archives/scoop/scoop.ui.component/0.1.0.tar.zst"
 sha256 = "5b8d023a31e1e37263ecb6dbedab705be3f403f3d0c6d5bb516a9f14e994c599"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.0",
@@ -5416,7 +5416,7 @@ dependencies = [
     "scoop:scoop.regex:0.1.1",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.1",
     "scoop:scoop.ui.style:0.1.1",
     "scoop:scoop.ui:0.1.1",
@@ -5668,7 +5668,7 @@ archive = "archives/scoop/scoop.ui.component/0.1.1.tar.zst"
 sha256 = "6e67bf8d0ac7b94160fd82810624f8d2b0a64643b3580149eb27d21286184ba0"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",
@@ -5788,7 +5788,7 @@ dependencies = [
     "scoop:scoop.regex:0.1.1",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.1",
     "scoop:scoop.ui.style:0.1.1",
     "scoop:scoop.ui:0.1.1",
@@ -6040,7 +6040,7 @@ archive = "archives/scoop/scoop.ui.component/0.1.1.tar.zst"
 sha256 = "6e67bf8d0ac7b94160fd82810624f8d2b0a64643b3580149eb27d21286184ba0"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",
@@ -6158,7 +6158,7 @@ dependencies = [
     "scoop:scoop.graphics:0.1.0",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.0",
     "scoop:scoop.ui.style:0.1.0",
     "scoop:scoop.ui:0.1.0",
@@ -6400,7 +6400,7 @@ archive = "archives/scoop/scoop.ui.component/0.1.0.tar.zst"
 sha256 = "5b8d023a31e1e37263ecb6dbedab705be3f403f3d0c6d5bb516a9f14e994c599"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.0",
@@ -6517,7 +6517,7 @@ dependencies = [
     "scoop:scoop.graphics:0.1.1",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.1",
     "scoop:scoop.ui.style:0.1.1",
     "scoop:scoop.ui:0.1.1",
@@ -6759,7 +6759,7 @@ archive = "archives/scoop/scoop.ui.component/0.1.1.tar.zst"
 sha256 = "6e67bf8d0ac7b94160fd82810624f8d2b0a64643b3580149eb27d21286184ba0"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",
@@ -6876,7 +6876,7 @@ dependencies = [
     "scoop:scoop.graphics:0.1.1",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.1",
     "scoop:scoop.ui.style:0.1.1",
     "scoop:scoop.ui:0.1.1",
@@ -7118,7 +7118,7 @@ archive = "archives/scoop/scoop.ui.component/0.1.1.tar.zst"
 sha256 = "6e67bf8d0ac7b94160fd82810624f8d2b0a64643b3580149eb27d21286184ba0"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",
@@ -7236,7 +7236,7 @@ dependencies = [
     "scoop:scoop.graphics:0.1.0",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.0",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.0",
     "scoop:scoop.ui.style:0.1.0",
     "scoop:scoop.ui:0.1.0",
@@ -7488,7 +7488,7 @@ archive = "archives/scoop/scoop.ui.component/0.1.0.tar.zst"
 sha256 = "5b8d023a31e1e37263ecb6dbedab705be3f403f3d0c6d5bb516a9f14e994c599"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.0",
@@ -7605,7 +7605,7 @@ dependencies = [
     "scoop:scoop.graphics:0.1.1",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.1",
     "scoop:scoop.ui.style:0.1.1",
     "scoop:scoop.ui:0.1.1",
@@ -7857,7 +7857,7 @@ archive = "archives/scoop/scoop.ui.component/0.1.1.tar.zst"
 sha256 = "6e67bf8d0ac7b94160fd82810624f8d2b0a64643b3580149eb27d21286184ba0"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",
@@ -7974,7 +7974,7 @@ dependencies = [
     "scoop:scoop.graphics:0.1.1",
     "scoop:scoop.std:0.1.0",
     "scoop:scoop.ui.component:0.1.1",
-    "scoop:scoop.ui.editor:0.1.1",
+    "scoop:scoop.ui.editor:0.1.2",
     "scoop:scoop.ui.style.shadcn:0.1.1",
     "scoop:scoop.ui.style:0.1.1",
     "scoop:scoop.ui:0.1.1",
@@ -8226,7 +8226,7 @@ archive = "archives/scoop/scoop.ui.component/0.1.1.tar.zst"
 sha256 = "6e67bf8d0ac7b94160fd82810624f8d2b0a64643b3580149eb27d21286184ba0"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.ui.editor:0.1.1"
+coordinate = "scoop:scoop.ui.editor:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.charset:0.1.1",
