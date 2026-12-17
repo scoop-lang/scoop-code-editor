@@ -4,7 +4,7 @@ format = 2
 root = "."
 purpose = "production"
 target = "aarch64-apple-darwin"
-root-coordinate = "scoop:scoop.textmate:0.1.0"
+root-coordinate = "scoop:scoop.textmate:0.1.1"
 
 [[resolutions.nodes]]
 coordinate = "scoop:scoop.core:0.1.0"
@@ -61,7 +61,7 @@ kind = "sysroot"
 name = "scoop.std"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.textmate:0.1.0"
+coordinate = "scoop:scoop.textmate:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -79,7 +79,7 @@ path = "."
 root = "."
 purpose = "test"
 target = "aarch64-apple-darwin"
-root-coordinate = "scoop:scoop.textmate:0.1.0"
+root-coordinate = "scoop:scoop.textmate:0.1.1"
 
 [[resolutions.nodes]]
 coordinate = "scoop:scoop.core:0.1.0"
@@ -146,7 +146,7 @@ kind = "sysroot"
 name = "scoop.test"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.textmate:0.1.0"
+coordinate = "scoop:scoop.textmate:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",

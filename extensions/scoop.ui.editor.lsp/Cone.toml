@@ -3,8 +3,15 @@ schema = 1
 [cone]
 group = "scoop"
 name = "scoop.ui.editor.lsp"
-version = "0.1.0"
+version = "0.1.1"
 kind = "library"
+description = "为 Scoop 代码编辑器接入语言服务器"
+categories = ["ui", "editor"]
+keywords = ["LSP", "代码", "编辑器", "语言服务"]
+authors = [{ name = "Chen Xu", email = "windoze@0d0a.com" }]
+repository = "https://github.com/scoop-lang/scoop-code-editor"
+homepage = "https://scoop-lang.org/"
+documentation = "https://github.com/scoop-lang/scoop-code-editor/blob/main/README.md"
 
 [dependencies]
 "scoop:scoop.std" = "0.1.0"
@@ -13,8 +20,8 @@ kind = "library"
 "scoop:scoop.graphics.text" = "0.1.0"
 "scoop:scoop.ui" = "0.1.0"
 "scoop:scoop.ui.component" = "0.1.0"
-"scoop:scoop.lsp" = { version = "0.1.0", path = "../scoop.lsp" }
-"scoop:scoop.ui.editor" = { version = "0.1.1", path = "../.." }
+"scoop:scoop.lsp" = { version = "0.1.1", path = "../scoop.lsp" }
+"scoop:scoop.ui.editor" = { version = "0.1.2", path = "../.." }
 
 [test-dependencies]
 "scoop:scoop.test" = "0.1.0"

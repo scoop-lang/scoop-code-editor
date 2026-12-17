@@ -3,14 +3,21 @@ schema = 1
 [cone]
 group = "scoop"
 name = "scoop.ui.editor.textmate"
-version = "0.1.0"
+version = "0.1.1"
 kind = "library"
+description = "在 Scoop 代码编辑器中显示 TextMate 语法高亮"
+categories = ["ui", "editor"]
+keywords = ["TextMate", "代码", "编辑器", "语法", "高亮"]
+authors = [{ name = "Chen Xu", email = "windoze@0d0a.com" }]
+repository = "https://github.com/scoop-lang/scoop-code-editor"
+homepage = "https://scoop-lang.org/"
+documentation = "https://github.com/scoop-lang/scoop-code-editor/blob/main/README.md"
 
 [dependencies]
 "scoop:scoop.std" = "0.1.0"
 "scoop:scoop.window" = "0.1.0"
-"scoop:scoop.textmate" = {version = "0.1.0", path = "../scoop.textmate"}
-"scoop:scoop.ui.editor" = {version = "0.1.1", path = "../.."}
+"scoop:scoop.textmate" = {version = "0.1.1", path = "../scoop.textmate"}
+"scoop:scoop.ui.editor" = {version = "0.1.2", path = "../.."}
 
 [test-dependencies]
 "scoop:scoop.test" = "0.1.0"
