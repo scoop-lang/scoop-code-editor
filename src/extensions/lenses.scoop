@@ -7,13 +7,13 @@ import scoop.window.Utf8Range
 
 public class CodeLensAction public constructor(
     public val title: String,
-    public val run: (CodeEditorState) -> Unit
+    public val run: (CodeEditorState) -> Unit !{Throw<Throwable>}
 )
 
 public enum CodeLensContent {
     Ready(val action: CodeLensAction), Deferred(
         val label: String,
-        val resolve: (CodeSnapshot) -> CodeLensAction?
+        val resolve: (CodeSnapshot) -> CodeLensAction? !{Throw<Throwable>}
     )
 }
 

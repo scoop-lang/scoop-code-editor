@@ -32,9 +32,9 @@ private class LensWindowTests {
 }
 
 private class LensWindow(
-    val mouse: FunPtr<(Ptr<Unit>, Int, Double, Double, Int, Int) -> Unit>,
-    val key: FunPtr<(Ptr<Unit>?, Int) -> Int>,
-    val inputProbe: FunPtr<(Ptr<Unit>?, Int) -> Int>
+    val mouse: MouseStep,
+    val key: ProbeStep,
+    val inputProbe: ProbeStep
 ) {
     private val source = "fun hello(中, otherArgument)\n" + "  call()\n".repeat(75L)
     private val doc = CodeDocument(source)

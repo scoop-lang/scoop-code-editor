@@ -57,17 +57,21 @@ internal class SyncReview : Closeable {
     }
 }
 
-private class ReviewWindow(val session: SyncReview, scope: ComponentScope) : Component(scope) {
+private class ReviewWindow(
+    val session: SyncReview,
+    private val themes: ThemeSource,
+    scope: ComponentScope
+) : Component(scope) {
     private var resolving by state(false)
     private val diff = codeDiffViewer(session.comparison)
     private val merge = codeMergeEditor(session.merge, Some({ value -> session.complete(value) }))
 
     public override fun render(): View {
-        val palette = currentThemeSource().read(scope).tokens.palette
+        val palette = themes.read(scope).tokens.palette
         val active = resolving
         val s = session
         val main = if (active) merge else diff
-        val toggle: () -> Unit = { resolving = !resolving }
+        val toggle: () -> Unit !{Throw<Throwable>} = { resolving = !resolving }
         val status = label(s.saved.value)
         val tools = wrap {
             padding = Insets(12.0, 8.0, 12.0, 8.0)
@@ -114,7 +118,8 @@ private class ReviewWindow(val session: SyncReview, scope: ComponentScope) : Com
 }
 
 fun main() {
-    context(ThemeSource(shadcnTheme())) {
+    val themes = ThemeSource(shadcnTheme())
+    handle(Context(themes)) {
         SyncReview()
             .use { session ->
                 UiHost(onRootError = { _, e -> throw e }) { host, app, event ->
@@ -127,7 +132,7 @@ fun main() {
                                         size = LogicalSize(1050.0, 790.0)
                                     }
                                 )
-                            host.attach(w, { scope -> ReviewWindow(session, scope) })
+                            host.attach(w, { scope -> ReviewWindow(session, themes, scope) })
                             w.requestFocus()
                         }
 

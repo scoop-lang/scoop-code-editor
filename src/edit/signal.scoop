@@ -1,7 +1,7 @@
 package scoop.ui.editor
 
-internal class EditorRegistration(remove: () -> Unit) : Closeable {
-    private var removal: (() -> Unit)? = Some(remove)
+internal class EditorRegistration(remove: () -> Unit !{Throw<Throwable>}) : Closeable {
+    private var removal: (() -> Unit !{Throw<Throwable>})? = Some(remove)
     internal val active: Boolean
         get() = when (removal) {
             case Some(_) -> true;
@@ -14,14 +14,14 @@ internal class EditorRegistration(remove: () -> Unit) : Closeable {
     }
 }
 
-private class EditorListener<T>(val call: (T) -> Unit) {
+private class EditorListener<T>(val call: (T) -> Unit !{Throw<Throwable>}) {
     internal var active = true
 }
 
 internal class EditorSignal<T> {
     private val slots = ArrayList<EditorListener<T>>()
 
-    internal fun listen(call: (T) -> Unit): Closeable {
+    internal fun listen(call: (T) -> Unit !{Throw<Throwable>}): Closeable {
         val slot = EditorListener<T>(call)
         slots.add(slot)
         return EditorRegistration {

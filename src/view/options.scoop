@@ -5,13 +5,13 @@ import scoop.graphics.text.*
 import scoop.ui.component.ScrollbarVisibility
 
 /** Configure a new immutable view description. The receiver is invoked once. */
-public fun codeEditorOptions(
-    configure: CodeEditorOptionsBuilder.() -> Unit = {}
+public fun <effect E> codeEditorOptions(
+    configure: CodeEditorOptionsBuilder.() -> Unit !E = {}
 ): CodeEditorOptions = configureOptions(None, configure)
 
-private fun configureOptions(
+private fun <effect E> configureOptions(
     initial: CodeEditorOptions?,
-    configure: CodeEditorOptionsBuilder.() -> Unit
+    configure: CodeEditorOptionsBuilder.() -> Unit !E
 ): CodeEditorOptions {
     val builder = CodeEditorOptionsBuilder(initial)
     builder.configure()
@@ -162,8 +162,9 @@ public class CodeEditorOptions internal constructor(b: CodeEditorOptionsBuilder)
     }
 
     /** Derive options without losing explicit overrides or inherited defaults. */
-    public fun copy(configure: CodeEditorOptionsBuilder.() -> Unit = {}): CodeEditorOptions =
-        configureOptions(Some(this), configure)
+    public fun <effect E> copy(
+        configure: CodeEditorOptionsBuilder.() -> Unit !E = {}
+    ): CodeEditorOptions = configureOptions(Some(this), configure)
 
     internal fun sameLayout(other: CodeEditorOptions): Boolean {
         if (this === other) return true

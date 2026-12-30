@@ -7,7 +7,8 @@ import scoop.window.Utf8Range
 /** The host explicitly chooses when to fetch hints and how to handle resolved lens commands. */
 public fun LspEditor.refreshHints(range: Utf8Range): Boolean = annotations.hints(range)
 
-public fun LspEditor.refreshLenses(run: (LspLens) -> Unit): Boolean = annotations.lenses(run)
+public fun LspEditor.refreshLenses(run: (LspLens) -> Unit !{Throw<Throwable>}): Boolean =
+    annotations.lenses(run)
 
 private class LensBatch(val entries: MutableArray<LspLens>) {
     val requests = ArrayList<LspRequest<LspLens>>()
@@ -62,7 +63,7 @@ internal class Annotations(private val editor: LspEditor) : Closeable {
         hasHints = hints.set(snapshot.version, items) && items.size > 0L
     }
 
-    fun lenses(run: (LspLens) -> Unit): Boolean {
+    fun lenses(run: (LspLens) -> Unit !{Throw<Throwable>}): Boolean {
         if (editor.isClosed || !binding.isOpen || !binding.client.capabilities!!.codeLens)
             return false
         val snapshot = document.snapshot()
@@ -83,7 +84,11 @@ internal class Annotations(private val editor: LspEditor) : Closeable {
         return true
     }
 
-    private fun resolve(snapshot: CodeSnapshot, values: Array<LspLens>, run: (LspLens) -> Unit) {
+    private fun resolve(
+        snapshot: CodeSnapshot,
+        values: Array<LspLens>,
+        run: (LspLens) -> Unit !{Throw<Throwable>}
+    ) {
         val batch = LensBatch(values.toMutableArray())
         if (binding.client.capabilities!!.resolveLens) {
             for (item in values)
@@ -121,7 +126,11 @@ internal class Annotations(private val editor: LspEditor) : Closeable {
         return current === batch
     }
 
-    private fun showLenses(snapshot: CodeSnapshot, values: Array<LspLens>, run: (LspLens) -> Unit) {
+    private fun showLenses(
+        snapshot: CodeSnapshot,
+        values: Array<LspLens>,
+        run: (LspLens) -> Unit !{Throw<Throwable>}
+    ) {
         val items = ArrayList<CodeLens>()
         for (lens in values) {
             val title = lens.title ?: continue

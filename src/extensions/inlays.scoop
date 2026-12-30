@@ -13,7 +13,7 @@ public enum CodeInlaySide {
 public class CodeInlayText public constructor(
     public val label: String,
     public val font: SpanStyle? = None,
-    public val onClick: ((CodeEditorState, Long) -> Unit)? = None
+    public val onClick: ((CodeEditorState, Long) -> Unit !{Throw<Throwable>})? = None
 ) {
     init {
         if (label.byteLength == 0L || label.indexOf("\n") >= 0L || label.indexOf("\r") >= 0L)

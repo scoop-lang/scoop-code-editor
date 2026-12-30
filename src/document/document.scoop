@@ -2,11 +2,11 @@ package scoop.ui.editor
 
 import scoop.window.Utf8Range
 
-private fun visitPieces(
+private fun <effect E> visitPieces(
     root: PieceNode?,
     start: Long,
     end: Long,
-    visit: (TextChunk, Long, Long) -> Unit
+    visit: (TextChunk, Long, Long) -> Unit !E
 ) {
     val node = root ?: return
     if (end <= start) return
@@ -59,12 +59,12 @@ public class CodeSnapshot internal constructor(
     /** Zero-based line and Unicode scalar column. A column beyond the line clamps to its end. */
     public fun offsetAtScalar(line: Long, column: Long): Long = treeScalarOffset(root, line, column)
 
-    public fun forEachChunk(visit: (String) -> Unit) = forEachChunk(
+    public fun <effect E> forEachChunk(visit: (String) -> Unit !E) = forEachChunk(
         Utf8Range(0L, byteLength),
         visit
     )
 
-    internal fun forEachChunk(range: Utf8Range, visit: (String) -> Unit) {
+    internal fun <effect E> forEachChunk(range: Utf8Range, visit: (String) -> Unit !E) {
         if (!validRange(root, range)) throw IllegalArgumentException(Some("invalid UTF-8 range"))
         visitPieces(root, range.start, range.end) { chunk, start, end ->
             val bytes = Array<Byte>(end - start) { i -> chunk.byteAt(start + i) }
@@ -79,8 +79,9 @@ public class CodeDocument public constructor(text: String = "", language: CodeLa
     private val languageEvents = EditorSignal<CodeLanguage?>()
     private var languageEpoch = 0L
     public val languageRevision: Long get() = languageEpoch
-    public fun onLanguageChange(listener: (CodeLanguage?) -> Unit): Closeable = languageEvents
-        .listen(listener)
+    public fun onLanguageChange(listener: (CodeLanguage?) -> Unit !{Throw<Throwable>}): Closeable =
+        languageEvents
+            .listen(listener)
     public var language: CodeLanguage? = language
         set(value) {
             field = value
@@ -127,7 +128,8 @@ public class CodeDocument public constructor(text: String = "", language: CodeLa
             }
         }
     }
-    public fun onChange(listener: (CodeDocumentChange) -> Unit): Closeable = events.listen(listener)
+    public fun onChange(listener: (CodeDocumentChange) -> Unit !{Throw<Throwable>}): Closeable =
+        events.listen(listener)
     public fun applyEdits(expectedVersion: Long, edits: List<CodeEdit>): CodeEditResult = transact(
         None,
         expectedVersion,

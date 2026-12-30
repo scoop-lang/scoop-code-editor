@@ -9,7 +9,7 @@ import scoop.ui.*
 import scoop.window.*
 
 /** Coordinates a real desktop input service with a separate accessibility client. */
-internal class DesktopProtocol(val nativeStep: (Window, Int) -> Int) {
+internal class DesktopProtocol(val nativeStep: (Window, Int) -> Int !{Throw<Throwable>}) {
     private val doc = CodeDocument("首\r\nA🙂B\r\n尾")
     val editor = CodeEditorState(doc)
     private val directory = Path.fromOsString(environmentVariable("SCOOP_EDITOR_PROTOCOL_DIR")!!)
@@ -155,7 +155,7 @@ internal class DesktopProtocol(val nativeStep: (Window, Int) -> Int) {
     }
 }
 
-internal fun runDesktopProtocol(step: (Window, Int) -> Int) {
+internal fun runDesktopProtocol(step: (Window, Int) -> Int !{Throw<Throwable>}) {
     val probe = DesktopProtocol(step)
     UiHost(onRootError = { _, e -> throw e }, handler = { h, a, e -> probe.event(h, a, e) })
         .use { h -> Application().run(h) }

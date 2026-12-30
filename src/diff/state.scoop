@@ -73,7 +73,7 @@ public class CodeDiffState public constructor(
             else if (!old.samePaint(value)) mounted?.scope?.requestFrame()
         }
 
-    public fun updateOptions(configure: CodeEditorOptionsBuilder.() -> Unit) {
+    public fun <effect E> updateOptions(configure: CodeEditorOptionsBuilder.() -> Unit !E) {
         options = options.copy(configure)
     }
 

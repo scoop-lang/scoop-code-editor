@@ -18,7 +18,11 @@ public class CodeDiagnosticColors public constructor(
     }
 }
 
-private fun markerRects(row: ScreenRow, range: Utf8Range, emit: (Rect) -> Unit) {
+private fun markerRects(
+    row: ScreenRow,
+    range: Utf8Range,
+    emit: (Rect) -> Unit !{Throw<Throwable>}
+) {
     val a = if (range.start > row.range.start) range.start else row.range.start
     val b = if (range.end < row.range.end) range.end else row.range.end
     if (a < b) {

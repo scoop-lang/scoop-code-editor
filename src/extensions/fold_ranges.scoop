@@ -137,9 +137,10 @@ private class IndentScan(val tab: Long) {
     }
 }
 
-internal fun CodeSnapshot.indentedFoldRanges(tab: Long, checkpoint: () -> Unit = {}): Array<
-    CodeFoldRange
-> {
+internal fun CodeSnapshot.indentedFoldRanges(
+    tab: Long,
+    checkpoint: () -> Unit !{Throw<Throwable>} = {}
+): Array<CodeFoldRange> {
     val scan = IndentScan(tab)
     forEachChunk { part ->
         checkpoint()

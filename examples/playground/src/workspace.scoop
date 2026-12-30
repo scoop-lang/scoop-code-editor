@@ -62,18 +62,18 @@ internal class Playground(private val session: PlaygroundSession, scope: Compone
         val s = session
         val mapEnabled = showMap
         val parentsEnabled = showParents
-        val toggleMap: () -> Unit = {
+        val toggleMap: () -> Unit !{Throw<Throwable>} = {
             showMap = !mapEnabled
             s.primary.updateOptions { minimap = !mapEnabled }
             s.primary.requestFocus()
         }
-        val toggleParents: () -> Unit = {
+        val toggleParents: () -> Unit !{Throw<Throwable>} = {
             showParents = !parentsEnabled
             s.primary.updateOptions { stickyScroll = !parentsEnabled }
             s.primary.requestFocus()
         }
         val switchLabel = if (showingSource) "返回色板" else "对照视图"
-        val switchPane: () -> Unit = {
+        val switchPane: () -> Unit !{Throw<Throwable>} = {
             compare = !compare
             s.primary.requestFocus()
         }

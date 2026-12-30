@@ -4,9 +4,9 @@ import scoop.collections.*
 import scoop.json.*
 
 public interface LspFileListener {
-    public fun ready(file: LspFile, capabilities: LspCapabilities)
-    public fun diagnostics(values: Array<LspDiagnostic>)
-    public fun closed()
+    public fun ready(file: LspFile, capabilities: LspCapabilities) !{Throw<Throwable>}
+    public fun diagnostics(values: Array<LspDiagnostic>) !{Throw<Throwable>}
+    public fun closed() !{Throw<Throwable>}
 }
 
 /** Reserve the URI before initialization; the listener supplies the newest text when ready. */
@@ -96,7 +96,7 @@ public class LspFile internal constructor(
             )
     }
 
-    public fun saved(text: () -> String) {
+    public fun <effect E> saved(text: () -> String !E) {
         if (!isOpen || !client.capabilities!!.save) return
         val doc = identifier(uri)
         val params = if (client.capabilities!!.includeText)

@@ -46,8 +46,8 @@ internal class StickyLayout(
     private val before: HashMap<Long, Double>,
     private val height: Double,
     val limit: Long,
-    private val header: (Long) -> ShapedLine,
-    private val number: (Long) -> ShapedLine?
+    private val header: (Long) -> ShapedLine !{Throw<Throwable>},
+    private val number: (Long) -> ShapedLine? !{Throw<Throwable>}
 ) {
     // A probe for reveal does not own any paragraphs. Only the final frame retains titles.
     fun collect(y: Double, output: ArrayList<StickyRow>? = None): Double {

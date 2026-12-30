@@ -13,14 +13,14 @@ private fun snap(text: String): CodeSnapshot = CodeDocument(text).snapshot()
 private class DiffQueue : Closeable {
     private val lock = Mutex()
     private val wake = ConditionVariable(lock)
-    private val queue = ArrayDeque<() -> Unit>()
-    fun post(task: () -> Unit): Boolean = lock
+    private val queue = ArrayDeque<() -> Unit !{Throw<Throwable>}>()
+    fun post(task: () -> Unit !{Throw<Throwable>}): Boolean = lock
         .withLock {
             queue.addLast(task)
             wake.signal()
             true
         }
-    fun receive(): () -> Unit {
+    fun receive(): () -> Unit !{Throw<Throwable>} {
         val deadline = MonotonicTimeSource.now() + 15.seconds()
         return lock
             .withLock {

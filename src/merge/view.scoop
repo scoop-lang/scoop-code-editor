@@ -11,7 +11,7 @@ import scoop.ui.style.shadcn.shadcnTheme
 /** The host decides how to save the immutable result delivered by Finish. */
 public fun codeMergeEditor(
     state: CodeMergeState,
-    onComplete: ((CodeSnapshot) -> Unit)? = None
+    onComplete: ((CodeSnapshot) -> Unit !{Throw<Throwable>})? = None
 ): View = component(
     onComplete,
     { props, scope -> MergeEditor(state, props, scope) },
@@ -43,7 +43,7 @@ private enum InputPane {
 
 private class MergeEditor(
     val model: CodeMergeState,
-    val completed: Props<((CodeSnapshot) -> Unit)?>,
+    val completed: Props<((CodeSnapshot) -> Unit !{Throw<Throwable>})?>,
     scope: ComponentScope
 ) : Component(scope) {
     private val themes = contextOrNone<ThemeSource>() ?: ThemeSource(shadcnTheme())

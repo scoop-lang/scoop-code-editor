@@ -118,8 +118,12 @@ private fun CodeEditorState.matchFromSelection(
 internal fun CodeEditorState.installFindActions() {
     val primary = ShortcutModifiers(primary = true)
     val shifted = ShortcutModifiers(primary = true, shift = true)
-    val hasMatches: (CodeEditorState) -> Boolean = { e -> (e.activeFind?.matchCount ?: 0L) > 0L }
-    val canReplace: (CodeEditorState) -> Boolean = { e -> !e.readOnly && hasMatches(e) }
+    val hasMatches: (CodeEditorState) -> Boolean !{Throw<Throwable>} = { e ->
+        (e.activeFind?.matchCount ?: 0L) > 0L
+    }
+    val canReplace: (CodeEditorState) -> Boolean !{Throw<Throwable>} = { e ->
+        !e.readOnly && hasMatches(e)
+    }
     addAction("find.open", "Find", characterShortcut("f", primary)) { e -> e.find.openPanel() }
     addAction("find.next", "Next match", namedShortcut(NamedKey.F3), hasMatches) { e ->
         e.find.next()

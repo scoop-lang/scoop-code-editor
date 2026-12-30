@@ -29,7 +29,10 @@ internal class FoldParents private constructor(
         return if (item.range.last >= line) Some(item) else None
     }
     internal companion object {
-        fun build(ranges: Array<CodeFoldRange>, checkpoint: () -> Unit = {}): FoldParents {
+        fun build(
+            ranges: Array<CodeFoldRange>,
+            checkpoint: () -> Unit !{Throw<Throwable>} = {}
+        ): FoldParents {
             val root = FoldParents(CodeFoldRange(-1L, Long.MAX_VALUE), ranges)
             val stack = ArrayList<FoldParents>()
             stack.add(root)
@@ -106,10 +109,12 @@ internal class ParentIndex(private val ink: EditorInk) : Closeable {
         worker!!
             .submit(
                 { cancelled ->
-                    val check: () -> Unit = { if (cancelled()) throw ParentScanCancelled() }
+                    val check: () -> Unit !{Throw<Throwable>} = {
+                        if (cancelled()) throw ParentScanCancelled()
+                    }
                     val ranges = base ?: snapshot.indentedFoldRanges(tabs, check)
                     val tree = FoldParents.build(mergeFoldCandidates(ranges, manual, check), check)
-                    val publish: () -> Unit = {
+                    val publish: () -> Unit !{Throw<Throwable>} = {
                         if (!ink.ended &&
                             ink.editor ===
                             editor &&

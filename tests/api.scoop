@@ -5,8 +5,22 @@ import scoop.graphics.text.textStyle
 import scoop.test.*
 import scoop.window.Utf8Range
 
+private effect EditorIndent(Long)
+
 @Test
 private class EditorApiTests {
+    @Test
+    fun synchronousBuildersReadTheBindingAtEachCall() {
+        val base = handle(EditorIndent(2L)) {
+            codeEditorOptions { tabSize = ask<EditorIndent>() }
+        }
+        val copy = handle(EditorIndent(8L)) {
+            base.copy { tabSize = ask<EditorIndent>() }
+        }
+        assertEquals(2L, base.indentSize)
+        assertEquals(8L, copy.indentSize)
+    }
+
     @Test
     fun builderIsSealedAndCopiesPreserveOverridesAndInheritance() {
         val calls = ArrayList<CodeEditorOptionsBuilder>()

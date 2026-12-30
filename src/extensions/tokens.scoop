@@ -4,7 +4,7 @@ import scoop.window.Utf8Range
 
 /** States are immutable. Equal states tokenize the same subsequent lines identically. */
 public interface CodeTokenState {
-    public fun same(other: CodeTokenState): Boolean
+    public fun same(other: CodeTokenState): Boolean !{Throw<Throwable>}
 }
 
 public struct CodeToken(val range: Utf8Range, val category: String)
@@ -16,7 +16,8 @@ public class CodeTokenLine public constructor(
 
 public interface CodeTokenizer {
     public val initialState: CodeTokenState
-    public fun tokenizeLine(text: String, state: CodeTokenState): CodeTokenLine
+        get() !{Throw<Throwable>}
+    public fun tokenizeLine(text: String, state: CodeTokenState): CodeTokenLine !{Throw<Throwable>}
 }
 
 internal class LexRow(val incoming: CodeTokenState, val value: CodeTokenLine)

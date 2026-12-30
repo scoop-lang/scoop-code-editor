@@ -28,7 +28,7 @@ public class CodeLanguage public constructor(
     public val autoClosingPairs: Array<CodePair> = brackets,
     public val autoCloseBefore: String = ";:.,=}])> \t\r\n",
     public val surroundingPairs: Array<CodePair> = autoClosingPairs,
-    public val enter: ((String, String) -> CodeEnterIndent)? = None,
+    public val enter: ((String, String) -> CodeEnterIndent !{Throw<Throwable>})? = None,
     public val tokenizer: CodeTokenizer? = None
 ) {
     init {

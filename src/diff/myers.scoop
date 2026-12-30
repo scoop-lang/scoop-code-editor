@@ -33,7 +33,7 @@ private class Frontier(size: Long) {
         x
 }
 
-internal class DiffScan(private val cancelled: () -> Boolean) {
+internal class DiffScan(private val cancelled: () -> Boolean !{}) {
     fun checkpoint() {
         if (cancelled()) throw DiffCancelled()
     }

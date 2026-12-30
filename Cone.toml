@@ -3,7 +3,7 @@ schema = 1
 [cone]
 group = "scoop"
 name = "scoop.ui.editor"
-version = "0.1.2"
+version = "0.2.0"
 kind = "library"
 description = "可嵌入的代码编辑器，支持多选区、代码折叠和共享撤销历史"
 categories = ["ui", "editor"]
@@ -16,25 +16,25 @@ readme = "README.md"
 
 [dependencies]
 "scoop:scoop.core" = "0.1.0"
-"scoop:scoop.std" = "0.1.0"
-"scoop:scoop.window" = "0.1.0"
+"scoop:scoop.std" = "0.2.0"
+"scoop:scoop.window" = "0.2.0"
 
-"scoop:scoop.charset" = "0.1.0"
-"scoop:scoop.regex" = "0.1.0"
-"scoop:scoop.json" = "0.1.0"
-"scoop:scoop.graphics.text" = "0.1.0"
+"scoop:scoop.charset" = "0.2.0"
+"scoop:scoop.regex" = "0.2.0"
+"scoop:scoop.json" = "0.2.0"
+"scoop:scoop.graphics.text" = "0.2.0"
 
-"scoop:scoop.graphics" = "0.1.0"
-"scoop:scoop.surface" = "0.1.0"
-"scoop:scoop.ui" = "0.1.0"
-"scoop:scoop.ui.component" = "0.1.0"
-"scoop:scoop.ui.style" = "0.1.0"
-"scoop:scoop.ui.style.shadcn" = "0.1.0"
-"scoop:scoop.platform" = "0.1.0"
+"scoop:scoop.graphics" = "0.2.0"
+"scoop:scoop.surface" = "0.2.0"
+"scoop:scoop.ui" = "0.2.0"
+"scoop:scoop.ui.component" = "0.2.0"
+"scoop:scoop.ui.style" = "0.2.0"
+"scoop:scoop.ui.style.shadcn" = "0.2.0"
+"scoop:scoop.platform" = "0.2.0"
 
 [test-dependencies]
 "scoop:scoop.test" = "0.1.0"
-"scoop:scoop.ui.style.macos" = "0.1.0"
+"scoop:scoop.ui.style.macos" = "0.2.0"
 
 [[test.sources]]
 path = "tests"

@@ -137,7 +137,11 @@ internal class LineProjection private constructor(
                 TextAffinity.Upstream
         )
     }
-    internal fun sourceSpans(start: Long, end: Long, emit: (Long, Long) -> Unit) {
+    internal fun sourceSpans(
+        start: Long,
+        end: Long,
+        emit: (Long, Long) -> Unit !{Throw<Throwable>}
+    ) {
         var at = displayOffset(start)
         val stop = displayOffset(end, TextAffinity.Upstream)
         var i = hintIndex(at) + 1L

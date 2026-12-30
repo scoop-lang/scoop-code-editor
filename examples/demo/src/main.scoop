@@ -14,7 +14,7 @@ internal class EditorWindow(val workspace: Workspace, scope: ComponentScope) : C
     val confirm = state(false)
     val help = state(false)
     var question = ""
-    var discard: () -> Unit = {}
+    var discard: () -> Unit !{Throw<Throwable>} = {}
     var sidebarVisible by state(true)
     var mode by state(Mode.Normal)
     var prefix by state("")
@@ -254,7 +254,7 @@ private class Demo(private val paths: Array<Path>) : Closeable {
 
 fun main(args: Array<String>) {
     val paths = Array<Path>(args.size - 1L) { i -> Path.fromString(args[i + 1L]) }
-    context(demoTheme()) {
+    handle(Context(demoTheme())) {
         Demo(paths).use { demo -> demo.run() }
     }
 }

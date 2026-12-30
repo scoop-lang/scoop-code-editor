@@ -3,19 +3,21 @@ package scoop.ui.editor
 import scoop.window.ApplicationProxy
 
 /** One running comparison and one pending replacement. Callers submit snapshots on the UI thread. */
-public class CodeDiffWorker public constructor(post: (() -> Unit) -> Boolean) : Closeable {
+public class CodeDiffWorker public constructor(
+    post: (() -> Unit !{Throw<Throwable>}) -> Boolean !{Throw<Throwable>}
+) : Closeable {
     private val worker = SnapshotWorker(post)
     public fun compare(
         original: CodeSnapshot,
         modified: CodeSnapshot,
-        failed: (Throwable) -> Unit,
-        done: (CodeDiff) -> Unit
+        failed: (Throwable) -> Unit !{Throw<Throwable>},
+        done: (CodeDiff) -> Unit !{Throw<Throwable>}
     ) {
         worker
             .submit(
                 { cancelled ->
                     val value = compareSnapshots(original, modified, DiffScan(cancelled))
-                    val notify: () -> Unit = { done(value) }
+                    val notify: () -> Unit !{Throw<Throwable>} = { done(value) }
                     notify
                 },
                 failed
@@ -25,14 +27,14 @@ public class CodeDiffWorker public constructor(post: (() -> Unit) -> Boolean) : 
         base: CodeSnapshot,
         ours: CodeSnapshot,
         theirs: CodeSnapshot,
-        failed: (Throwable) -> Unit,
-        done: (CodeMergePlan) -> Unit
+        failed: (Throwable) -> Unit !{Throw<Throwable>},
+        done: (CodeMergePlan) -> Unit !{Throw<Throwable>}
     ) {
         worker
             .submit(
                 { cancelled ->
                     val value = mergeSnapshots(base, ours, theirs, DiffScan(cancelled))
-                    val notify: () -> Unit = { done(value) }
+                    val notify: () -> Unit !{Throw<Throwable>} = { done(value) }
                     notify
                 },
                 failed

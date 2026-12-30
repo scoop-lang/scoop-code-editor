@@ -55,7 +55,7 @@ private fun token(category: String, tint: Color): CodeTokenStyle = CodeTokenStyl
     spanStyle { color = Some(tint) }
 )
 
-private val codeTheme = CodeEditorTheme(
+private fun codeTheme(): CodeEditorTheme = CodeEditorTheme(
     ink, canvas, Color(0.49, 0.53, 0.59), accent, Color(0.28, 0.37, 0.47),
     [
         token("keyword", pink),
@@ -74,7 +74,7 @@ private val codeTheme = CodeEditorTheme(
 )
 
 internal fun editorOptions(): CodeEditorOptions = codeEditorOptions {
-    theme = codeTheme
+    theme = codeTheme()
     text {
         families = mono
         fontSize = 15.0

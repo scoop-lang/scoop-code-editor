@@ -4,7 +4,7 @@ internal fun CodeDocument.transact(
     owner: CodeEditorState?,
     expected: Long,
     edits: List<CodeEdit>,
-    selectAfter: ((CodeEditContext) -> CodeSelections)?,
+    selectAfter: ((CodeEditContext) -> CodeSelections !{Throw<Throwable>})?,
     kind: CodeEditKind,
     input: Array<InputReplacement>? = None,
     decision: MergeDecision? = None

@@ -6,13 +6,16 @@ import scoop.window.*
 import scoop.window.native.*
 
 @Extern(name = "LoadLibraryW")
-private fun loadEditorTsf(path: Ptr<UInt16>): Ptr<Unit>?
+private fun loadEditorTsf(path: Ptr<UInt16>): Ptr<Unit>? !{}
 
 @Extern(name = "GetProcAddress")
-private fun editorTsfExport(image: Ptr<Unit>, name: Ptr<Byte>): Ptr<Unit>?
+private fun editorTsfExport(image: Ptr<Unit>, name: Ptr<Byte>): Ptr<Unit>? !{}
 
 @Extern(name = "FreeLibrary")
-private fun closeEditorTsf(image: Ptr<Unit>): Int
+private fun closeEditorTsf(image: Ptr<Unit>): Int !{}
+
+@CLayout
+private struct TsfExport(val step: FunPtr<(Ptr<Unit>, Int) -> Int !{}>)
 
 @Test
 private class WindowsEditorProtocolTests {
@@ -43,7 +46,7 @@ private class WindowsEditorProtocolTests {
                         }
                     } ?:
                     throw IllegalStateException(Some("Missing TSF probe export"))
-                val invoke = symbol.cast<FunPtr<(Ptr<Unit>, Int) -> Int>>().load()
+                val invoke = symbol.cast<TsfExport>().load().step
                 runDesktopProtocol { w, step ->
                     @Unsafe {
                         val lease = w.acquireNativeWindow()

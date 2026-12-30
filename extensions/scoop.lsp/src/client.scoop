@@ -8,11 +8,13 @@ private enum Phase {
 }
 
 /** All protocol state belongs to a single host thread. A custom transport writes whole JSON messages in order. */
-public class LspClient public constructor(private val write: (JsonValue) -> Unit) : Closeable {
+public class LspClient public constructor(
+    private val write: (JsonValue) -> Unit !{Throw<Throwable>}
+) : Closeable {
     private var phase = Phase.Idle
     private var nextId = 0L
     private var negotiated: LspCapabilities? = None
-    private val pending = HashMap<Long, (LspResult<JsonValue>) -> Unit>()
+    private val pending = HashMap<Long, (LspResult<JsonValue>) -> Unit !{Throw<Throwable>}>()
     private val received = AtomicLong(0L)
     internal val files = HashMap<String, LspFile>()
     internal val versions = HashMap<String, Long>()
@@ -30,10 +32,10 @@ public class LspClient public constructor(private val write: (JsonValue) -> Unit
         /** Launch and initialize asynchronously. Post must enqueue callbacks in order on the owner thread. */
         public fun start(
             command: LspCommand,
-            post: (() -> Unit) -> Boolean,
+            post: (() -> Unit !{Throw<Throwable>}) -> Boolean !{Throw<Throwable>},
             rootUri: String? = None,
             preferred: LspEncoding = LspEncoding.Utf8,
-            onLog: ((String) -> Unit)? = None
+            onLog: ((String) -> Unit !{Throw<Throwable>})? = None
         ): LspClient {
             val session = StdioSession(command, post, onLog)
             val client = LspClient({ message -> session.enqueue(message) })
@@ -75,15 +77,17 @@ public class LspClient public constructor(private val write: (JsonValue) -> Unit
     internal fun <T> request(
         method: String,
         params: JsonValue,
-        decode: (JsonValue) -> T
+        decode: (JsonValue) -> T !{Throw<Throwable>}
     ): LspRequest<T> {
         if (!isReady) throw IllegalStateException(Some("Client is not ready"))
         return send(method, params, decode)
     }
 
-    private fun <T> send(method: String, params: JsonValue, decode: (JsonValue) -> T): LspRequest<
-        T
-    > {
+    private fun <T> send(
+        method: String,
+        params: JsonValue,
+        decode: (JsonValue) -> T !{Throw<Throwable>}
+    ): LspRequest<T> {
         nextId += 1L
         val id = nextId
         val request = LspRequest<T>(id, this)
@@ -144,7 +148,7 @@ public class LspClient public constructor(private val write: (JsonValue) -> Unit
     }
 
     /** Call on receipt, before scheduling the returned work on the owner thread. */
-    public fun delivery(message: JsonValue): () -> Unit {
+    public fun delivery(message: JsonValue): () -> Unit !{Throw<Throwable>} {
         val ordinal = received.fetchAdd(1L) + 1L
         return {
             try {

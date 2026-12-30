@@ -10,18 +10,18 @@ import scoop.ui.editor.*
 
 /** Deliver real stdio callbacks on the thread that owns the workspace, without opening a window. */
 private class Dispatcher : Closeable {
-    private val tasks = ArrayDeque<() -> Unit>()
+    private val tasks = ArrayDeque<() -> Unit !{Throw<Throwable>}>()
     private val lock = Mutex()
     private val ready = ConditionVariable(lock)
 
-    fun post(task: () -> Unit): Boolean = lock
+    fun post(task: () -> Unit !{Throw<Throwable>}): Boolean = lock
         .withLock {
             tasks.addLast(task)
             ready.signal()
             true
         }
 
-    fun until(description: String, done: () -> Boolean) {
+    fun until(description: String, done: () -> Boolean !{Throw<Throwable>}) {
         val deadline = MonotonicTimeSource.now() + 20.seconds()
         while (!done()) {
             val task = lock
@@ -47,7 +47,8 @@ private class DemoLanguageTests {
     fun sampleNavigatesBetweenFilesAcrossSplitsAndClosesTheServer() {
         Dispatcher()
             .use { loop ->
-                Workspace(Some({ task -> loop.post(task) }))
+                val dispatch: PostTask = { task -> loop.post(task) }
+                Workspace(Some(dispatch))
                     .use { w ->
                         w.start([])
                         val main = w.current

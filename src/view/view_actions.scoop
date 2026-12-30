@@ -19,7 +19,7 @@ private fun CodeEditorState.scrollStep(pages: Boolean, down: Boolean) {
 internal fun CodeEditorState.installViewActions() {
     val vertical = ShortcutModifiers(primary = true, alt = true)
     val box = ShortcutModifiers(primary = true, alt = true, shift = true)
-    val ready: (CodeEditorState) -> Boolean = { e -> e.hasLayout() }
+    val ready: (CodeEditorState) -> Boolean !{Throw<Throwable>} = { e -> e.hasLayout() }
     addAction(
         "scroll.revealParent", "Reveal sticky parent",
         enabled = { e -> e.hasLayout() && e.mounted!!.currentFrame()!!.sticky.size > 0L }

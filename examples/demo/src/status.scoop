@@ -7,13 +7,14 @@ import scoop.ui.component.*
 import scoop.ui.style.Insets
 import scoop.window.Utf8Range
 
-private fun statusItem(title: String, tint: Color, action: () -> Unit): View = button(
-    caption(title, tint, 11.5, 550),
-    action
-) {
-    size = ButtonSize.Xs
-    variant = ButtonVariant.Ghost
-}
+private fun statusItem(title: String, tint: Color, action: () -> Unit !{Throw<Throwable>}): View =
+    button(
+        caption(title, tint, 11.5, 550),
+        action
+    ) {
+        size = ButtonSize.Xs
+        variant = ButtonVariant.Ghost
+    }
 
 internal class StatusBar(private val window: EditorWindow, scope: ComponentScope) :
     Component(scope) {

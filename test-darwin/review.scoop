@@ -29,7 +29,7 @@ private class NativeReviewTests {
     }
 }
 
-private class NativeReview(val driver: FunPtr<(Ptr<Unit>?, Int) -> Int>) {
+private class NativeReview(val driver: ProbeStep) {
     val diff = CodeDiffState(
         compareCode(
             CodeDocument("old\r\ncommon\nend").snapshot(), CodeDocument("new\ncommon\nlast")

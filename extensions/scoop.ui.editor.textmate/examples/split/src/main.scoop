@@ -30,7 +30,7 @@ private class SplitView(session: SplitSession, scope: ComponentScope) : Componen
 }
 
 fun main() {
-    context(ThemeSource(shadcnTheme(ThemeMode.Dark))) {
+    handle(Context(ThemeSource(shadcnTheme(ThemeMode.Dark)))) {
         SplitSession()
             .use { session ->
                 UiHost(onRootError = { _, error -> throw error }) { host, app, event ->

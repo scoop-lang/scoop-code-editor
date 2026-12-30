@@ -10,16 +10,6 @@ private class ScoopLexState(val depth: Long, val raw: Boolean) : CodeTokenState 
     }
 }
 
-private val codeKeywords = setOf(
-    "package", "import", "as", "typealias", "class", "struct", "enum", "interface",
-    "object", "fun", "val", "var", "vararg", "constructor", "init", "public", "private", "internal",
-    "protected", "open",
-    "abstract", "final", "override", "companion", "operator", "infix", "in", "is", "if", "else",
-    "when", "case", "while",
-    "do", "for", "break", "continue", "return", "throw", "try", "catch", "finally", "this", "super",
-    "get", "set", "where"
-)
-
 private fun Array<Byte>.ascii(i: Long): Int {
     if (i >= size) return -1
     val value = this[i].toInt()
@@ -97,6 +87,17 @@ private fun Array<Byte>.numberEnd(start: Long): Long {
 }
 
 internal class ScoopTokenizer : CodeTokenizer {
+    private val codeKeywords = setOf(
+        "package", "import", "as", "typealias", "class", "struct", "enum", "interface",
+        "object", "fun", "val", "var", "vararg", "constructor", "init", "public", "private",
+        "internal",
+        "protected", "open",
+        "abstract", "final", "override", "companion", "operator", "infix", "in", "is", "if", "else",
+        "when", "case", "while",
+        "do", "for", "break", "continue", "return", "throw", "try", "catch", "finally", "this",
+        "super",
+        "get", "set", "where"
+    )
     public override val initialState: CodeTokenState = ScoopLexState(0L, false)
     public override fun tokenizeLine(text: String, state: CodeTokenState): CodeTokenLine {
         val startState = state as ScoopLexState

@@ -16,7 +16,7 @@ private class DiffWindowTests {
     }
 }
 
-internal fun exerciseReviewWindow(report: (String) -> Unit) {
+internal fun exerciseReviewWindow(report: (String) -> Unit !{Throw<Throwable>}) {
     val probe = ReviewProbe(report)
     try {
         UiHost(
@@ -31,7 +31,7 @@ internal fun exerciseReviewWindow(report: (String) -> Unit) {
     }
 }
 
-private class ReviewProbe(val report: (String) -> Unit) {
+private class ReviewProbe(val report: (String) -> Unit !{Throw<Throwable>}) {
     private val common = "ab\n".repeat(100000L)
     private val old = CodeDocument("head\none\n" + common + "end\n")
     private val fresh = CodeDocument("head\n" + "長い行".repeat(36L) + "\nextra\n" + common + "fin\n")

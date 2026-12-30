@@ -45,7 +45,9 @@ private fun fileUri(path: Path): String {
 }
 
 /** The file is opened as an in-memory overlay. Editing the demo never writes the sample. */
-internal class LanguageSession(post: (() -> Unit) -> Boolean) : Closeable {
+internal class LanguageSession(
+    post: (() -> Unit !{Throw<Throwable>}) -> Boolean !{Throw<Throwable>}
+) : Closeable {
     private val root = sampleRoot()
     private val source = root.resolve(Path.fromString("src/main.scoop"))
     private val grammar = TextMateGrammar.loadJson(grammarJson)
@@ -87,7 +89,7 @@ internal class LanguageSession(post: (() -> Unit) -> Boolean) : Closeable {
             "正在连接 scoop-lsp…"
     }
 
-    fun stop(done: () -> Unit) {
+    fun stop(done: () -> Unit !{Throw<Throwable>}) {
         if (closing) return
         closing = true
         binding.close()

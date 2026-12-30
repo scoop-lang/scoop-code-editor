@@ -16,7 +16,7 @@ private class FramingTests {
         for (cut in 0L..bytes.size) {
             val reader = LspFrameReader()
             val results = ArrayList<String>()
-            val collect: (JsonValue) -> Unit = { value ->
+            val collect: (JsonValue) -> Unit !{Throw<Throwable>} = { value ->
                 results.add(value.field("text").asString());
                 Unit
             }

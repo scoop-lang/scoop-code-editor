@@ -162,7 +162,10 @@ internal fun CodeEditorState.goToUserLocation(text: String): Boolean {
     return true
 }
 
-internal fun ComponentScope.panelEscape(ready: () -> Boolean, close: () -> Unit) {
+internal fun ComponentScope.panelEscape(
+    ready: () -> Boolean !{Throw<Throwable>},
+    close: () -> Unit !{Throw<Throwable>}
+) {
     val keys = resource { ShortcutScope(input) }
     keys.bindings = [
         shortcutBinding(namedShortcut(NamedKey.Escape)!!, close) { canExecute = ready }

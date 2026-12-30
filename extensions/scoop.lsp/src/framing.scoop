@@ -18,7 +18,7 @@ public class LspFrameReader {
     private var cr = false
     private var inHeaders = false
 
-    public fun feed(bytes: List<Byte>, emit: (JsonValue) -> Unit) {
+    public fun <effect E> feed(bytes: List<Byte>, emit: (JsonValue) -> Unit !E) {
         for (byte in bytes) {
             if (body) {
                 buffer.append(byte)

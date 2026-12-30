@@ -81,7 +81,7 @@ private class FindPanel(val find: CodeFind, scope: ComponentScope) : Component(s
     }
 }
 
-private fun noteButton(editor: CodeEditorState, open: () -> Unit): View {
+private fun noteButton(editor: CodeEditorState, open: () -> Unit !{Throw<Throwable>}): View {
     val source = Some(editor.uiTheme())
     return button("Note", open) { theme = source }
 }

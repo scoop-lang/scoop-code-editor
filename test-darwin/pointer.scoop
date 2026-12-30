@@ -30,8 +30,8 @@ private class NativePointerTests {
 }
 
 private class NativeSelectionProbe(
-    val send: FunPtr<(Ptr<Unit>, Int, Double, Double, Int, Int) -> Unit>,
-    val navigation: FunPtr<(Ptr<Unit>?, Int) -> Int>
+    val send: MouseStep,
+    val navigation: ProbeStep
 ) {
     private val doc = CodeDocument("alpha beta\n\t中x\n\t中文\n" + "row\n".repeat(80L))
     private val editor = CodeEditorState(doc)
