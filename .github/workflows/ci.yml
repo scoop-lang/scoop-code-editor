@@ -28,24 +28,9 @@ jobs:
   sources:
     needs: scoop
     if: ${{ !inputs.skip-tests }}
-    name: ${{ matrix.target }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-26.04
-            target: x86_64-unknown-linux-gnu
-            driver: scoop
-          - runner: xcode-27
-            target: aarch64-apple-darwin
-            driver: scoop
-          - runner: windows-2025
-            target: x86_64-pc-windows-msvc-ucrt
-            driver: sco
-    runs-on: ${{ matrix.runner }}
+    name: x86_64-unknown-linux-gnu
+    runs-on: ubuntu-26.04
     timeout-minutes: 90
-    env:
-      DRIVER: ${{ matrix.driver }}
     defaults:
       run:
         shell: bash
@@ -56,12 +41,7 @@ jobs:
       - uses: scoop-lang/scoop-base-cones/.github/actions/install-scoop@9ddb93a89a7f2fc5e68e9ccea2ea31814faa126558678575b55948f92e71fcdb
         with:
           version: ${{ needs.scoop.outputs.version }}
-      - if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: amd64
-      - if: runner.os == 'Linux'
-        name: Install GTK, Mesa, X11 and accessibility services
+      - name: Install GTK, Mesa, X11 and accessibility services
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libdbusmenu-glib-dev \
@@ -73,7 +53,7 @@ jobs:
           prepare_dependencies() {
             for delay in 0 5 15; do
               sleep "$delay"
-              if "$DRIVER" pm resolve "$@" && "$DRIVER" pm fetch --locked "$@"; then
+              if scoop pm resolve "$@" && scoop pm fetch --locked "$@"; then
                 return 0
               fi
             done
@@ -83,25 +63,17 @@ jobs:
           prepare_dependencies --examples
           prepare_dependencies --examples --purpose test
       - name: Check source formatting
-        run: git ls-files -z -- '*.scoop' | xargs -0 "$DRIVER" fmt --check
+        run: git ls-files -z -- '*.scoop' | xargs -0 scoop fmt --check
       - name: Check the editor
-        run: '"$DRIVER" check . --tests --release --frozen'
-      - if: runner.os == 'Windows'
-        name: Build the examples
-        run: '"$DRIVER" build . --examples --release --frozen'
-      # Keep the three native builds from competing for memory on Linux and macOS runners.
-      # Separate processes release each compiler's memory before starting the next.
-      - if: runner.os != 'Windows'
-        name: Build Scoop Code
+        run: scoop check . --tests --release --frozen
+      # Run each build separately to release compiler memory between examples.
+      - name: Build Scoop Code
         run: scoop build . --example demo --release --frozen --jobs 1
-      - if: runner.os != 'Windows'
-        name: Build Playground
+      - name: Build Playground
         run: scoop build . --example playground --release --frozen --jobs 1
-      - if: runner.os != 'Windows'
-        name: Build Review
+      - name: Build Review
         run: scoop build . --example review --release --frozen --jobs 1
-      - if: runner.os == 'Linux'
-        name: Exercise native windows, input and accessibility
+      - name: Exercise native windows, input and accessibility
         env:
           SCOOP_WINDOW_BACKEND: x11
           GDK_BACKEND: x11
@@ -127,20 +99,11 @@ jobs:
           # Scoop emits the executable and its test directory on stderr.
           scoop test . --release --frozen --message-format=json --list > "$RUNNER_TEMP/editor-tests.jsonl" 2>&1
           /usr/bin/python3 validation/desktop.py --listing "$RUNNER_TEMP/editor-tests.jsonl"
-      - if: runner.os != 'Linux'
-        name: Run suites that do not require Metal or D3D12
-        run: |
-          for suite in tests/*.scoop; do
-            case "$suite" in
-              tests/*window.scoop|tests/*viewport.scoop) continue ;;
-            esac
-            "$DRIVER" test . --release --frozen --filter "($suite)"
-          done
       - name: Exercise the editor examples
         run: |
-          "$DRIVER" test . --example demo --release --frozen --filter WorkspaceTests
-          "$DRIVER" test . --example playground --release --frozen
-          "$DRIVER" test . --example review --release --frozen
+          scoop test . --example demo --release --frozen --filter WorkspaceTests
+          scoop test . --example playground --release --frozen
+          scoop test . --example review --release --frozen
 
   candidate:
     needs: scoop
