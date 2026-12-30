@@ -299,7 +299,7 @@ private fun crossing(a: CodeFoldRange, b: CodeFoldRange): Boolean = (
 internal fun mergeFoldCandidates(
     base: Array<CodeFoldRange>,
     manual: Array<CodeFoldRange>,
-    checkpoint: () -> Unit = {}
+    checkpoint: () -> Unit !{Throw<Throwable>} = {}
 ): Array<CodeFoldRange> {
     if (manual.size == 0L) {
         var ordered = true

@@ -12,7 +12,7 @@ import scoop.window.*
 import scoop.window.native.*
 
 @Extern(name = "fflush")
-private fun flushBenchmarkOutput(stream: Ptr<Unit>?): Int
+private fun flushBenchmarkOutput(stream: Ptr<Unit>?): Int !{}
 
 @Test
 private class EditorPerformanceTests {
@@ -142,7 +142,7 @@ private class EditorPerformanceTests {
 private class EditorMeasurements(
     val shape: String,
     val mode: String,
-    val native: FunPtr<(Ptr<Unit>?, Int) -> Int>
+    val native: ProbeStep
 ) {
     private var last = MonotonicTimeSource.now()
     fun mark(phase: String) {

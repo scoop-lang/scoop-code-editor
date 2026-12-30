@@ -13,7 +13,7 @@ internal class InputReplacement(
 
 private fun CodeEditorState.applyInput(
     kind: CodeEditKind,
-    make: (CodeSelection) -> InputReplacement
+    make: (CodeSelection) -> InputReplacement !{Throw<Throwable>}
 ): CodeEditResult {
     if (closed) return CodeEditResult.Invalid
     if (readOnly) return CodeEditResult.ReadOnly
@@ -158,7 +158,7 @@ public fun CodeEditorState.typeText(text: String): CodeEditResult {
 }
 
 internal fun CodeEditorState.ruleNewline(
-    rule: (String, String) -> CodeEnterIndent
+    rule: (String, String) -> CodeEnterIndent !{Throw<Throwable>}
 ): CodeEditResult = applyInput(CodeEditKind.Command) { s ->
     val doc = document
     val at = s.range.start

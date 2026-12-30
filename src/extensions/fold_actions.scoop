@@ -3,7 +3,7 @@ package scoop.ui.editor
 import scoop.window.ShortcutModifiers
 
 internal fun CodeEditorState.installFoldActions() {
-    val line: (CodeEditorState) -> Long = { e ->
+    val line: (CodeEditorState) -> Long !{Throw<Throwable>} = { e ->
         e.document.positionAt(e.selections.primary.cursor.byteOffset).line
     }
     val primaryAlt = ShortcutModifiers(primary = true, alt = true)

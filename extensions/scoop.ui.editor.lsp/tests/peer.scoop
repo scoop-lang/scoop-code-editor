@@ -63,7 +63,7 @@ internal class Peer : Closeable {
 
     fun bind(doc: CodeDocument): LspDocument = LspDocument.open(client, uri, "scoop", doc)
 
-    fun diagnostics(version: Long?, items: String): () -> Unit {
+    fun diagnostics(version: Long?, items: String): () -> Unit !{Throw<Throwable>} {
         val field = when (version) {
             case Some(val n) -> f"\"version\":${n},";
             case None -> ""

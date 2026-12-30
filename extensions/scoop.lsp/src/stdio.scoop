@@ -20,8 +20,8 @@ private enum Stop {
 /** The owner thread only enqueues messages. Each pipe has a single worker. */
 internal class StdioSession(
     private val launch: LspCommand,
-    private val post: (() -> Unit) -> Boolean,
-    private val onLog: ((String) -> Unit)?
+    private val post: (() -> Unit !{Throw<Throwable>}) -> Boolean !{Throw<Throwable>},
+    private val onLog: ((String) -> Unit !{Throw<Throwable>})?
 ) {
     private val lock = Mutex()
     private val wake = ConditionVariable(lock)
@@ -106,7 +106,7 @@ internal class StdioSession(
             }
     }
 
-    private fun startPipe(block: () -> Unit): Thread = Thread
+    private fun startPipe(block: () -> Unit !{Throw<Throwable>}): Thread = Thread
         .start {
             try {
                 block()

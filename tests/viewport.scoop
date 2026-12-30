@@ -348,7 +348,10 @@ private class ViewportCommandTests {
     }
 }
 
-private fun runViewport(editor: CodeEditorState, check: (Int, EditorFrame) -> Boolean) {
+private fun runViewport(
+    editor: CodeEditorState,
+    check: (Int, EditorFrame) -> Boolean !{Throw<Throwable>}
+) {
     val p = ViewportCommandProbe(editor, check)
     UiHost(
         onRootError = { _, error -> throw error },
@@ -360,7 +363,7 @@ private fun runViewport(editor: CodeEditorState, check: (Int, EditorFrame) -> Bo
 
 private class ViewportCommandProbe(
     val editor: CodeEditorState,
-    val check: (Int, EditorFrame) -> Boolean
+    val check: (Int, EditorFrame) -> Boolean !{Throw<Throwable>}
 ) {
     private val end = MonotonicTimeSource.now() + Duration.seconds(18L)
     private var stage = 0

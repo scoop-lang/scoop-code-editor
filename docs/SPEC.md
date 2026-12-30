@@ -78,6 +78,8 @@ Enter 沿用所在行的行尾，末行取上一行，没有参考行时用 LF�
 
 ## 动作与键位
 
+编辑器保存的动作、监听器、任务交付回调和分词接口允许抛出异常，契约上界为 `!{Throw<Throwable>}`。需要任务绑定时，请在回调内提供绑定，或在登记前读取需要的值并捕获。同步执行的配置块和 `CodeSnapshot.forEachChunk` 访问函数按调用点传播效应。
+
 `listActions()` 返回稳定 ID、标签、当前快捷键和可用状态，`canRunAction(id)` 供菜单查询，`setActionShortcut(id, chord)` 更换或移除单个默认键位。同一视图的快捷键唯一。原生编辑选择器、菜单和宿主调用共用对应的动作。输入法组合期间，取消组合优先于普通快捷键。Esc 依次清除次光标、收起主选区。Tab 可切换为焦点遍历。
 
 `CodeEditorState.textInputEnabled` 默认为 `true`。宿主可在普通模式或选择模式将它设为 `false`，暂停当前视图的原生键入和输入法组合，继续通过编辑动作修改正文、撤销或重做。切回插入模式时恢复为 `true`。`readOnly` 仍然单独限制原生输入和编辑动作。
@@ -160,7 +162,7 @@ Alt 点击可追加光标，Alt+Shift 拖动在视觉行上形成矩形选区。
 
 ## 视图配置
 
-`codeEditorOptions(configure: CodeEditorOptionsBuilder.() -> Unit = {})` 取代多参数构造器。配置块同步执行一次，生成不可变的 `CodeEditorOptions`。`options.copy { … }` 在原值上派生，`editor.updateOptions { … }` 和 `diff.updateOptions { … }` 在成功后替换当前选项。若校验失败或配置块抛出异常，原选项保留。直接给 `options` 赋值替换整份配置。
+`fun <effect E> codeEditorOptions(configure: CodeEditorOptionsBuilder.() -> Unit !E = {})` 由调用点推导配置块的效应。配置块同步执行一次，生成不可变的 `CodeEditorOptions`。`options.copy { … }` 在原值上派生，`editor.updateOptions { … }` 和 `diff.updateOptions { … }` 在成功后替换当前选项。若校验失败或配置块抛出异常，原选项保留。直接给 `options` 赋值替换整份配置。
 
 | 配置项 | 默认与规则 |
 | --- | --- |

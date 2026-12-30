@@ -93,7 +93,11 @@ private fun Layout.replace(target: Pane, replacement: Layout?): Layout? = when (
     }
 }
 
-internal class Workspace(post: ((() -> Unit) -> Boolean)? = None) : Closeable {
+internal typealias PostTask = (() -> Unit !{Throw<Throwable>}) -> Boolean !{Throw<Throwable>}
+
+internal class Workspace(
+    post: PostTask? = None
+) : Closeable {
     private var next = 0L
     private var untitled = 0L
     private fun key(): ViewKey {
@@ -102,18 +106,20 @@ internal class Workspace(post: ((() -> Unit) -> Boolean)? = None) : Closeable {
     }
 
     private val grammars = Grammars()
+    private val options = editorOptions()
     val statusRevision = state(0L)
     val servers = Servers(
         when (post) {
-            case Some(val send) ->
-                Some(
-                    { job ->
-                        send {
-                            job()
-                            statusRevision.value += 1L
-                        }
+            case Some(val send) -> {
+                val dispatch: PostTask = { job ->
+                    send {
+                        job()
+                        statusRevision.value += 1L
                     }
-                )
+                }
+                Some(dispatch)
+            }
+
             case None -> None
         }
     )
@@ -125,7 +131,7 @@ internal class Workspace(post: ((() -> Unit) -> Boolean)? = None) : Closeable {
     var folder by state<FileItem?>(None)
     var sample: Sample? = None
     val current: Tab get() = active.selected
-    var focus: () -> Unit = {}
+    var focus: () -> Unit !{Throw<Throwable>} = {}
     private var acceptsText = false
 
     fun enableTyping(value: Boolean) {
@@ -140,7 +146,7 @@ internal class Workspace(post: ((() -> Unit) -> Boolean)? = None) : Closeable {
         panes.add(active)
     }
 
-    fun report(action: () -> Unit) {
+    fun report(action: () -> Unit !{Throw<Throwable>}) {
         message = ""
         try {
             action()
@@ -233,7 +239,7 @@ internal class Workspace(post: ((() -> Unit) -> Boolean)? = None) : Closeable {
     private fun createTab(buffer: Buffer): Tab {
         val tab = Tab(buffer)
         tab.editor.textInputEnabled = acceptsText
-        tab.editor.options = editorOptions()
+        tab.editor.options = options
         tab.editor.onSelectionChange { _ -> statusRevision.value += 1L }
         attach(tab)
         return tab

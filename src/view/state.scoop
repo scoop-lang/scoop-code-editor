@@ -67,7 +67,7 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
             else if (!old.samePaint(value)) mounted?.scope?.requestFrame()
         }
 
-    public fun updateOptions(configure: CodeEditorOptionsBuilder.() -> Unit) {
+    public fun <effect E> updateOptions(configure: CodeEditorOptionsBuilder.() -> Unit !E) {
         options = options.copy(configure)
     }
     public var readOnly: Boolean
@@ -91,7 +91,9 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
         }
     internal val acceptsTextInput: Boolean get() = textInput && !readOnly
 
-    public fun onViewportChange(listener: (Array<Utf8Range>) -> Unit): Closeable {
+    public fun onViewportChange(
+        listener: (Array<Utf8Range>) -> Unit !{Throw<Throwable>}
+    ): Closeable {
         requireOpen()
         return viewportEvents.listen(listener)
     }
@@ -175,13 +177,15 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
         ) { e -> e.lensStore.focusVisible() }
     }
 
-    public fun onSelectionChange(listener: (CodeSelections) -> Unit): Closeable {
+    public fun onSelectionChange(
+        listener: (CodeSelections) -> Unit !{Throw<Throwable>}
+    ): Closeable {
         requireOpen()
         return selectionEvents.listen(listener)
     }
 
     /** Release view-owned work when this view closes, independently of the document. */
-    public fun onClose(listener: () -> Unit): Closeable {
+    public fun onClose(listener: () -> Unit !{Throw<Throwable>}): Closeable {
         requireOpen()
         return closeEvents.listen { _ -> listener() }
     }
@@ -219,7 +223,7 @@ public class CodeEditorState public constructor(public val document: CodeDocumen
         expectedVersion: Long,
         edits: List<CodeEdit>,
         kind: CodeEditKind = CodeEditKind.Command,
-        selectAfter: (CodeEditContext) -> CodeSelections
+        selectAfter: (CodeEditContext) -> CodeSelections !{Throw<Throwable>}
     ): CodeEditResult = document
         .transact(Some(this), expectedVersion, edits, Some(selectAfter), kind)
 

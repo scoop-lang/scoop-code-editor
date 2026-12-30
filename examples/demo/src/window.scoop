@@ -47,7 +47,11 @@ internal fun glyph(asset: SvgAsset, tint: Color = muted, points: Double = 15.0):
     color = Some(tint)
 }
 
-private fun tool(asset: SvgAsset, description: String, action: () -> Unit): View {
+private fun tool(
+    asset: SvgAsset,
+    description: String,
+    action: () -> Unit !{Throw<Throwable>}
+): View {
     val control = button(glyph(asset, ink, 16.0), action) {
         size = ButtonSize.IconSm
         variant = ButtonVariant.Ghost
@@ -56,7 +60,10 @@ private fun tool(asset: SvgAsset, description: String, action: () -> Unit): View
     return tooltip(control, description)
 }
 
-private fun small(text: String, action: () -> Unit): View = button(caption(text, ink), action) {
+private fun small(text: String, action: () -> Unit !{Throw<Throwable>}): View = button(
+    caption(text, ink),
+    action
+) {
     size = ButtonSize.Xs
     variant = ButtonVariant.Ghost
 }
@@ -180,7 +187,7 @@ private fun EditorWindow.panes(node: Layout): View = when (node) {
             orientation = if (split.sideBySide) Orientation.Horizontal else Orientation.Vertical
             panel(firstPanel, a) { minimum = 130.0 }
             panel(secondPanel, b) { minimum = 130.0 }
-            handle(firstPanel) { hitWidth = 8.0 }
+            this.handle(firstPanel) { hitWidth = 8.0 }
         }
     }
 }
@@ -196,7 +203,7 @@ internal fun EditorWindow.editorWindow(): View {
                 maximum = Some(360.0)
             }
             panel(secondPanel, body) { minimum = 310.0 }
-            handle(firstPanel) { hitWidth = 6.0 }
+            this.handle(firstPanel) { hitWidth = 6.0 }
         }
     else
         body

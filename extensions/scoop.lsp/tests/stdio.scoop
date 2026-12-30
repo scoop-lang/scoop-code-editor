@@ -9,14 +9,14 @@ import scoop.time.*
 private class Inbox : Closeable {
     private val lock = Mutex()
     private val wake = ConditionVariable(lock)
-    private val jobs = ArrayDeque<() -> Unit>()
-    fun post(job: () -> Unit): Boolean = lock
+    private val jobs = ArrayDeque<() -> Unit !{Throw<Throwable>}>()
+    fun post(job: () -> Unit !{Throw<Throwable>}): Boolean = lock
         .withLock {
             jobs.addLast(job)
             wake.signal()
             true
         }
-    fun until(done: () -> Boolean) {
+    fun until(done: () -> Boolean !{Throw<Throwable>}) {
         val deadline = MonotonicTimeSource.now() + 15.seconds()
         while (!done()) {
             val job = lock

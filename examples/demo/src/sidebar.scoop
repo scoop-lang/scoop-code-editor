@@ -24,7 +24,7 @@ private fun fileRow(
     selected: Boolean,
     dirty: Boolean,
     symbol: View,
-    action: () -> Unit
+    action: () -> Unit !{Throw<Throwable>}
 ): View {
     val content = row {
         alignment = CrossAlignment.Center

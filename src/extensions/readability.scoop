@@ -16,7 +16,7 @@ public class CodeGutterGlyph public constructor(
     public val label: String,
     public val shape: CodeGlyphShape,
     public val color: Color,
-    public val onClick: ((CodeEditorState, Long) -> Unit)? = None
+    public val onClick: ((CodeEditorState, Long) -> Unit !{Throw<Throwable>})? = None
 )
 
 internal fun CodeEditorOptions.glyphStart(): Double = if (foldingControls) 14.0 else 0.0

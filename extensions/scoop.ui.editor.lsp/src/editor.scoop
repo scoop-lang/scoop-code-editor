@@ -11,12 +11,12 @@ import scoop.window.Utf8Range
 public class LspEditor private constructor(
     public val binding: LspDocument,
     public val state: CodeEditorState,
-    private val openLocation: ((Array<LspLocation>, LspEncoding) -> Unit)?
+    private val openLocation: ((Array<LspLocation>, LspEncoding) -> Unit !{Throw<Throwable>})?
 ) : Closeable {
     private val registrations = ArrayList<Closeable>()
     private var closed = false
     private var popup: Closeable? = None
-    private var cancel: (() -> Unit)? = None
+    private var cancel: (() -> Unit !{Throw<Throwable>})? = None
     private var active = 0L
     private var hover: String? = None
     private var targets: Array<LspLocation> = []
@@ -38,7 +38,7 @@ public class LspEditor private constructor(
         public fun attach(
             binding: LspDocument,
             state: CodeEditorState,
-            openLocation: ((Array<LspLocation>, LspEncoding) -> Unit)? = None
+            openLocation: ((Array<LspLocation>, LspEncoding) -> Unit !{Throw<Throwable>})? = None
         ): LspEditor {
             if (binding.isClosed || binding.document !== state.document)
                 throw IllegalArgumentException(Some("Expected a live binding for this document"))
@@ -111,8 +111,8 @@ public class LspEditor private constructor(
 
     private fun <T> query(
         action: String,
-        send: (LspPosition) -> LspRequest<T>,
-        accept: (T, CodeSnapshot, Long) -> Unit
+        send: (LspPosition) -> LspRequest<T> !{Throw<Throwable>},
+        accept: (T, CodeSnapshot, Long) -> Unit !{Throw<Throwable>}
     ): Boolean {
         if (closed || !state.canRunAction(action)) return false
         dismiss()

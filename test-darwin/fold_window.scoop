@@ -27,7 +27,9 @@ private class FoldWindowTests {
     }
 }
 
-private class FoldWindow(val mouse: FunPtr<(Ptr<Unit>, Int, Double, Double, Int, Int) -> Unit>) {
+private class FoldWindow(
+    val mouse: MouseStep
+) {
     val doc = CodeDocument("outer\n  nested\n    body\n  peer\nafter\nend")
     val left = CodeEditorState(doc)
     val right = CodeEditorState(doc)

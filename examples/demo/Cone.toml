@@ -16,24 +16,24 @@ config = "Bundle.toml"
 
 [dependencies]
 "scoop:scoop.core" = "0.1.0"
-"scoop:scoop.std" = "0.1.0"
-"scoop:scoop.platform" = "0.1.0"
-"scoop:scoop.url" = "0.1.0"
-"scoop:scoop.graphics" = "0.1.0"
-"scoop:scoop.graphics.text" = "0.1.0"
-"scoop:scoop.icons.lucide" = "0.1.0"
-"scoop:scoop.graphics.svg" = "0.1.0"
-"scoop:scoop.window" = "0.1.0"
-"scoop:scoop.surface" = "0.1.0"
-"scoop:scoop.ui" = "0.1.0"
-"scoop:scoop.ui.component" = "0.1.0"
-"scoop:scoop.ui.style" = "0.1.0"
-"scoop:scoop.ui.style.shadcn" = "0.1.0"
-"scoop:scoop.ui.editor" = { version = "0.1.2", path = "../.." }
-"scoop:scoop.lsp" = { version = "0.1.1", path = "../../extensions/scoop.lsp" }
-"scoop:scoop.ui.editor.lsp" = { version = "0.1.1", path = "../../extensions/scoop.ui.editor.lsp" }
-"scoop:scoop.textmate" = { version = "0.1.1", path = "../../extensions/scoop.textmate" }
-"scoop:scoop.ui.editor.textmate" = { version = "0.1.1", path = "../../extensions/scoop.ui.editor.textmate" }
+"scoop:scoop.std" = "0.2.0"
+"scoop:scoop.platform" = "0.2.0"
+"scoop:scoop.url" = "0.2.0"
+"scoop:scoop.graphics" = "0.2.0"
+"scoop:scoop.graphics.text" = "0.2.0"
+"scoop:scoop.icons.lucide" = "0.2.0"
+"scoop:scoop.graphics.svg" = "0.2.0"
+"scoop:scoop.window" = "0.2.0"
+"scoop:scoop.surface" = "0.2.0"
+"scoop:scoop.ui" = "0.2.0"
+"scoop:scoop.ui.component" = "0.2.0"
+"scoop:scoop.ui.style" = "0.2.0"
+"scoop:scoop.ui.style.shadcn" = "0.2.0"
+"scoop:scoop.ui.editor" = { version = "0.2.0", path = "../.." }
+"scoop:scoop.lsp" = { version = "0.2.0", path = "../../extensions/scoop.lsp" }
+"scoop:scoop.ui.editor.lsp" = { version = "0.2.0", path = "../../extensions/scoop.ui.editor.lsp" }
+"scoop:scoop.textmate" = { version = "0.2.0", path = "../../extensions/scoop.textmate" }
+"scoop:scoop.ui.editor.textmate" = { version = "0.2.0", path = "../../extensions/scoop.ui.editor.textmate" }
 
 [test-dependencies]
 "scoop:scoop.test" = "0.1.0"

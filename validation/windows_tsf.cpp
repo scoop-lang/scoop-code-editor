@@ -174,5 +174,7 @@ int nativeStep(HWND hwnd, int step) {
   return error;
 }
 } // namespace
-extern "C"
-    __declspec(dllexport) int (*editor_tsf_probe)(HWND, int) = nativeStep;
+struct TsfExport {
+  int (*step)(HWND, int);
+};
+extern "C" __declspec(dllexport) TsfExport editor_tsf_probe = {nativeStep};

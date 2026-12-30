@@ -6,7 +6,8 @@ import scoop.ui.editor.*
 import scoop.window.ApplicationProxy
 
 /** Post protocol events back to the same application that owns the editor. */
-public fun ApplicationProxy.lspDispatcher(): (() -> Unit) -> Boolean {
+public fun ApplicationProxy.lspDispatcher(): (() -> Unit !{Throw<Throwable>}) -> Boolean
+    !{Throw<Throwable>} {
     val proxy = this
     return { task -> proxy.post { _ -> task() } }
 }

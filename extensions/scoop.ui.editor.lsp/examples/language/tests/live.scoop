@@ -13,16 +13,16 @@ import scoop.window.Utf8Range
 
 // Exercise exactly the example's dispatch boundary without starting a window.
 private class EventLoop : Closeable {
-    private val tasks = ArrayDeque<() -> Unit>()
+    private val tasks = ArrayDeque<() -> Unit !{Throw<Throwable>}>()
     private val lock = Mutex()
     private val ready = ConditionVariable(lock)
-    fun post(job: () -> Unit): Boolean = lock
+    fun post(job: () -> Unit !{Throw<Throwable>}): Boolean = lock
         .withLock {
             tasks.addLast(job)
             ready.signal()
             true
         }
-    fun until(description: String, done: () -> Boolean) {
+    fun until(description: String, done: () -> Boolean !{Throw<Throwable>}) {
         val deadline = MonotonicTimeSource.now() + 20.seconds()
         while (!done()) {
             val next = lock

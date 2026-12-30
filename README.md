@@ -86,18 +86,27 @@ val mergeView = codeMergeEditor(merge, Some({ snapshot -> save(snapshot) }))
 
 ## 嵌入编辑器
 
-主库 `0.1.2` 发布到 Scoop registry 后，宿主 Cone 可使用以下依赖。
+使用 Scoop `0.2.0-alpha.1` 时，宿主 Cone 可从 Scoop Registry 安装编辑器主库。
 
 ```toml
 [dependencies]
-"scoop:scoop.ui" = "0.1.0"
-"scoop:scoop.ui.component" = "0.1.0"
-"scoop:scoop.ui.editor" = "0.1.2"
+"scoop:scoop.ui" = "0.2.0"
+"scoop:scoop.ui.component" = "0.2.0"
+"scoop:scoop.ui.editor" = "0.2.0"
 ```
 
-本地联调可将主库依赖改成 `{ version = "0.1.2", path = "../scoop-code-editor" }`。
+四个扩展库的源码也已升级到 `0.2.0`，本次只发布主库。使用扩展时，请检出与主库对应的 [源码](https://github.com/scoop-lang/scoop-code-editor/tree/scoop/scoop.ui.editor/v0.2.0)，让宿主、适配库和示例指向同一份编辑器源码。以下假设仓库与宿主项目位于同一父目录。将上面的主库依赖替换为本地路径，并按需添加扩展。
 
-两个视图可以从同一份文档开始，共享语法 token，各自选择配色并拥有焦点、选区、折叠、滚动和扩展。配对括号可跳转或扩选，选区同文与当前视觉行独立高亮。宿主可按来源发布诊断，用户可悬停查看并用 F8／Shift+F8 导航。下面的左侧视图支持用主修饰键加 F 打开查找面板。滚动条、查找和转到行列面板沿用宿主的 `ThemeSource`。独立挂载时使用内置浅色主题。使用 Scoop UI 控件的应用在 `context(themeSource) { Application().run(host) }` 中挂载。
+```toml
+[dependencies]
+"scoop:scoop.ui.editor" = { version = "0.2.0", path = "../scoop-code-editor" }
+"scoop:scoop.textmate" = { version = "0.2.0", path = "../scoop-code-editor/extensions/scoop.textmate" }
+"scoop:scoop.ui.editor.textmate" = { version = "0.2.0", path = "../scoop-code-editor/extensions/scoop.ui.editor.textmate" }
+"scoop:scoop.lsp" = { version = "0.2.0", path = "../scoop-code-editor/extensions/scoop.lsp" }
+"scoop:scoop.ui.editor.lsp" = { version = "0.2.0", path = "../scoop-code-editor/extensions/scoop.ui.editor.lsp" }
+```
+
+两个视图可以从同一份文档开始，共享语法 token，各自选择配色并拥有焦点、选区、折叠、滚动和扩展。配对括号可跳转或扩选，选区同文与当前视觉行独立高亮。宿主可按来源发布诊断，用户可悬停查看并用 F8／Shift+F8 导航。下面的左侧视图支持用主修饰键加 F 打开查找面板。滚动条、查找和转到行列面板沿用宿主的 `ThemeSource`。独立挂载时使用内置浅色主题。使用 Scoop UI 控件的应用在 `handle(Context(themeSource)) { Application().run(host) }` 中挂载。
 
 ```kotlin
 import scoop.ui.*
@@ -236,8 +245,8 @@ Linux 和 Windows 的原生协议用例需要一个独立客户端。先运行�
 
 CI 和 Release 每次运行都从[官网发行索引](https://release.scoop-lang.org/latest.toml)读取一次最新版本，测试、打包和发布共用这一版 Scoop。CI 先用 `pm resolve` 根据当前工具链调整工作目录里的 `Cone.lock`，优先沿用兼容的依赖版本。随后用 `pm fetch --locked` 下载对应平台的原生库，再以 `--frozen` 构建和测试。
 
-[CI](.github/workflows/ci.yml) 在 PR 和推送到 `main` 时，按三个目标的锁定依赖检查主库、构建三个示例并运行不依赖语言服务器的示例测试。Linux x86-64 使用独立的 D-Bus、Xvfb 与 Openbox 会话运行窗口测试、GTK 组合输入和 AT-SPI 协议测试。macOS ARM64 和 Windows x64 运行无需 Metal 或 D3D12 的模型测试。Windows 桌面协议、AppKit 交互和性能测量使用上面的本地命令。
+[CI](.github/workflows/ci.yml) 在 PR 和推送到 `main` 时，在 Linux x86-64 上检查主库、构建三个示例并运行不依赖语言服务器的示例测试。测试通过独立的 D-Bus、Xvfb 与 Openbox 会话运行窗口测试、GTK 组合输入和 AT-SPI 协议测试。Windows 桌面协议、AppKit 交互和性能测量使用上面的本地命令。
 
-[Release](.github/workflows/release.yml) 仅在推送 `scoop/scoop.ui.editor/v版本号` 标签时发布。先将改动合入 `main`，再为已验收的提交打标签。发布流程复用同一提交成功的 `main` CI，无匹配记录时重跑。手动运行时只生成可下载的 `registry-candidate`，不读取发布凭据。
+[Release](.github/workflows/release.yml) 仅在推送 `scoop/scoop.ui.editor/v版本号` 标签时发布。先将改动合入 `main`，再为已验收的提交打标签。发布流程复用同一提交成功的 `main` CI，无匹配记录时在 Linux x86-64 上重跑。手动运行时只生成可下载的 `registry-candidate`，不读取发布凭据。
 
-候选包来自 Git 快照。Scoop PM 打包后核对坐标和标签，在模拟 S3 桶中验证上传、重试和冲突。只有正式发布作业会读取仓库 secrets `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY` 和 variables `R2_ENDPOINT_URL`、`R2_BUCKET_NAME`。上传后写入版本详情，更新[主库索引](https://registry.scoop-lang.org/packages/scoop/scoop.ui.editor.json)和 Registry 的 `packages.json` 搜索目录，保留手动部署的 `index.html`。四个扩展库在各自的 Cone 中维护。
+候选包来自 Git 快照。Scoop PM 打包后核对坐标和标签，在模拟 S3 桶中验证上传、重试和冲突。只有正式发布作业会读取仓库 secrets `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY` 和 variables `R2_ENDPOINT_URL`、`R2_BUCKET_NAME`。上传后写入版本详情，更新[主库索引](https://registry.scoop-lang.org/packages/scoop/scoop.ui.editor.json)和 Registry 的 `packages.json` 搜索目录，保留手动部署的 `index.html`。四个扩展库在各自的 Cone 中维护，暂不单独发布。

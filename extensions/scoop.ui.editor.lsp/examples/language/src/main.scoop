@@ -123,7 +123,7 @@ private class Demo : Closeable {
 }
 
 fun main() {
-    context(ThemeSource(shadcnTheme(ThemeMode.Light))) {
+    handle(Context(ThemeSource(shadcnTheme(ThemeMode.Light)))) {
         Demo().use { demo -> demo.run() }
     }
 }

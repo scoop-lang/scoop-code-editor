@@ -14,8 +14,8 @@ internal class EditorAction(
     val id: String,
     val label: String,
     val original: ShortcutChord?,
-    val enabled: (CodeEditorState) -> Boolean,
-    val run: (CodeEditorState) -> Unit,
+    val enabled: (CodeEditorState) -> Boolean !{Throw<Throwable>},
+    val run: (CodeEditorState) -> Unit !{Throw<Throwable>},
     val native: TextEditCommand? = None
 ) {
     var shortcut: ShortcutChord? = original
@@ -33,8 +33,8 @@ public fun CodeEditorState.addAction(
     id: String,
     label: String,
     shortcut: ShortcutChord? = None,
-    enabled: (CodeEditorState) -> Boolean = { _ -> true },
-    run: (CodeEditorState) -> Unit
+    enabled: (CodeEditorState) -> Boolean !{Throw<Throwable>} = { _ -> true },
+    run: (CodeEditorState) -> Unit !{Throw<Throwable>}
 ): Closeable {
     requireOpen()
     if (id.byteLength == 0L) throw IllegalArgumentException(Some("invalid action id"))

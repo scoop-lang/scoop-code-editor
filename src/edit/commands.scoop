@@ -75,7 +75,7 @@ public fun CodeEditorState.selectAll() {
 
 internal fun CodeEditorState.replaceEach(
     kind: CodeEditKind,
-    text: (CodeSelection) -> String
+    text: (CodeSelection) -> String !{Throw<Throwable>}
 ): CodeEditResult {
     val before = selections
     val edits = Array<CodeEdit>(before.values.size) { i ->

@@ -3,11 +3,13 @@ package scoop.ui.editor
 import scoop.platform.concurrent.*
 
 /** One running calculation and one pending replacement. Callers submit snapshots on the UI thread. */
-internal class SnapshotWorker(private val post: (() -> Unit) -> Boolean) :
+internal class SnapshotWorker(
+    private val post: (() -> Unit !{Throw<Throwable>}) -> Boolean !{Throw<Throwable>}
+) :
     Closeable {
     private val lock = Mutex()
     private val ready = ConditionVariable(lock)
-    private var pending: (() -> Unit)? = None
+    private var pending: (() -> Unit !{Throw<Throwable>})? = None
     private var stopping = false
     private var closed = false
     val isClosed: Boolean get() = closed
@@ -18,7 +20,7 @@ internal class SnapshotWorker(private val post: (() -> Unit) -> Boolean) :
         case None -> true;
         case Some(_) -> false
     }
-    private fun take(): (() -> Unit)? = lock
+    private fun take(): (() -> Unit !{Throw<Throwable>})? = lock
         .withLock {
             while (empty() && !stopping)
                 ready.await()
@@ -34,10 +36,13 @@ internal class SnapshotWorker(private val post: (() -> Unit) -> Boolean) :
         }
     }
 
-    fun submit(compute: (() -> Boolean) ->(() -> Unit), failed: (Throwable) -> Unit) {
+    fun submit(
+        compute: (() -> Boolean !{}) -> (() -> Unit !{Throw<Throwable>}) !{Throw<Throwable>},
+        failed: (Throwable) -> Unit !{Throw<Throwable>}
+    ) {
         if (closed) throw IllegalStateException(Some("snapshot worker closed"))
         val request = generation.fetchAdd(1L) + 1L
-        val work: () -> Unit = {
+        val work: () -> Unit !{Throw<Throwable>} = {
             val cancelled = { generation.load() != request }
             try {
                 val deliver = compute(cancelled)

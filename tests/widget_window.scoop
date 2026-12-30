@@ -23,7 +23,7 @@ private class EditorWidgetWindowTests {
             handler = { host, app, e -> p.event(host, app, e) }
         )
             .use { h ->
-                context(ThemeSource(macosTheme())) {
+                handle(Context(ThemeSource(macosTheme()))) {
                     Application().run(h)
                 }
             }

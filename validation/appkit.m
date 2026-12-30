@@ -236,9 +236,11 @@ static int driveReview(void *rawView, int step) {
     return 1;
 }
 
-// Export typed function pointers as data so that dlsym has one declaration in Scoop.
-int (*const scoop_editor_appkit_review)(void *, int) = driveReview;
-int (*const scoop_editor_appkit_navigation)(void *, int) = driveNavigation;
-int (*const scoop_editor_appkit_measure)(void *, int) = measureEditor;
-int (*const scoop_editor_appkit_probe)(void *, int) = probeEditor;
-void (*const scoop_editor_appkit_mouse)(void *, int, double, double, int, int) = sendEditorMouse;
+// Export the callback signatures as data so dlsym has one Scoop declaration.
+typedef struct { int (*step)(void *, int); } ProbeExport;
+typedef struct { void (*step)(void *, int, double, double, int, int); } MouseExport;
+const ProbeExport scoop_editor_appkit_review = {driveReview};
+const ProbeExport scoop_editor_appkit_navigation = {driveNavigation};
+const ProbeExport scoop_editor_appkit_measure = {measureEditor};
+const ProbeExport scoop_editor_appkit_probe = {probeEditor};
+const MouseExport scoop_editor_appkit_mouse = {sendEditorMouse};

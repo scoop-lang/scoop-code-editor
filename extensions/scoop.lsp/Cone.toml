@@ -3,7 +3,7 @@ schema = 1
 [cone]
 group = "scoop"
 name = "scoop.lsp"
-version = "0.1.1"
+version = "0.2.0"
 kind = "library"
 description = "在 Scoop 中通过语言服务器协议与开发工具通信"
 categories = ["development"]
@@ -14,9 +14,9 @@ homepage = "https://scoop-lang.org/"
 documentation = "https://github.com/scoop-lang/scoop-code-editor/blob/main/README.md"
 
 [dependencies]
-"scoop:scoop.std" = "0.1.0"
-"scoop:scoop.platform" = "0.1.0"
-"scoop:scoop.json" = "0.1.0"
+"scoop:scoop.std" = "0.2.0"
+"scoop:scoop.platform" = "0.2.0"
+"scoop:scoop.json" = "0.2.0"
 
 [test-dependencies]
 "scoop:scoop.test" = "0.1.0"

@@ -10,7 +10,7 @@ public enum LspResult<T> {
 
 /** A request is completed once on the connection's owning thread, including cancellation. */
 public class LspRequest<T> internal constructor(public val id: Long, private val owner: LspClient) {
-    private val listeners = ArrayList<(LspResult<T>) -> Unit>()
+    private val listeners = ArrayList<(LspResult<T>) -> Unit !{Throw<Throwable>}>()
     private var outcome: LspResult<T>? = None
     public val result: LspResult<T>? get() = outcome
     public val isPending: Boolean
@@ -19,7 +19,7 @@ public class LspRequest<T> internal constructor(public val id: Long, private val
             case Some(_) -> false
         }
 
-    public fun onComplete(callback: (LspResult<T>) -> Unit) {
+    public fun onComplete(callback: (LspResult<T>) -> Unit !{Throw<Throwable>}) {
         when (outcome) {
             case Some(val value) -> callback(value)
             case None -> listeners.add(callback)

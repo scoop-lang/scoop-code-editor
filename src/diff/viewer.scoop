@@ -22,7 +22,7 @@ internal fun reviewButton(
     themes: ThemeSource,
     available: Boolean = true,
     active: Boolean = false,
-    action: () -> Unit
+    action: () -> Unit !{Throw<Throwable>}
 ): View = button(title, action) {
     enabled = available
     variant = if (active) ButtonVariant.Secondary else ButtonVariant.Ghost

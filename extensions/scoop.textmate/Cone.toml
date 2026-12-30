@@ -3,7 +3,7 @@ schema = 1
 [cone]
 group = "scoop"
 name = "scoop.textmate"
-version = "0.1.1"
+version = "0.2.0"
 kind = "library"
 description = "使用 TextMate 语法规则为源代码分词和高亮"
 categories = ["text"]
@@ -14,9 +14,9 @@ homepage = "https://scoop-lang.org/"
 documentation = "https://github.com/scoop-lang/scoop-code-editor/blob/main/README.md"
 
 [dependencies]
-"scoop:scoop.std" = "0.1.0"
-"scoop:scoop.json" = "0.1.0"
-"scoop:scoop.regex" = "0.1.0"
+"scoop:scoop.std" = "0.2.0"
+"scoop:scoop.json" = "0.2.0"
+"scoop:scoop.regex" = "0.2.0"
 
 [test-dependencies]
 "scoop:scoop.test" = "0.1.0"

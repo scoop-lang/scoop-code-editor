@@ -178,7 +178,10 @@ public class CodeDecorations internal constructor(private val store: DecorationS
     }
 }
 
-internal class DecorationStore(val doc: CodeDocument, val changed: (DecorationUpdate) -> Unit) {
+internal class DecorationStore(
+    val doc: CodeDocument,
+    val changed: (DecorationUpdate) -> Unit !{Throw<Throwable>}
+) {
     private val collections = ArrayList<CodeDecorations>()
     internal val hasInlays: Boolean
         get() {

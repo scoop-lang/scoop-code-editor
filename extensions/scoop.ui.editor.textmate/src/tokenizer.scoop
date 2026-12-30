@@ -13,21 +13,6 @@ private class TokenState(val owner: TextMateTokenizer, val state: GrammarState) 
     }
 }
 
-private val defaults = mapOf(
-    ("keyword", "keyword"),
-    ("storage.modifier", "keyword"),
-    ("comment", "comment"),
-    ("string", "string"),
-    ("constant", "literal"),
-    ("constant.numeric", "number"),
-    ("storage.type", "type"),
-    ("entity.name.type", "type"),
-    ("entity.name.class", "type"),
-    ("support.type", "type"),
-    ("meta.annotation", "annotation"),
-    ("storage.type.annotation", "annotation")
-)
-
 private fun inScope(name: String, prefix: String): Boolean {
     return name == prefix || name.startsWith(prefix + ".")
 }
@@ -36,8 +21,22 @@ private fun inScope(name: String, prefix: String): Boolean {
 public class TextMateTokenizer public constructor(
     private val grammar: TextMateGrammar,
     categories: Map<String, String> = emptyMap(),
-    private val onProblem: ((GrammarException) -> Unit)? = None
+    private val onProblem: ((GrammarException) -> Unit !{Throw<Throwable>})? = None
 ) : CodeTokenizer {
+    private val defaults = mapOf(
+        ("keyword", "keyword"),
+        ("storage.modifier", "keyword"),
+        ("comment", "comment"),
+        ("string", "string"),
+        ("constant", "literal"),
+        ("constant.numeric", "number"),
+        ("storage.type", "type"),
+        ("entity.name.type", "type"),
+        ("entity.name.class", "type"),
+        ("support.type", "type"),
+        ("meta.annotation", "annotation"),
+        ("storage.type.annotation", "annotation")
+    )
     private val custom = HashMap<String, String>()
 
     init {

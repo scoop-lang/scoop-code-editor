@@ -68,7 +68,9 @@ private fun serverCommand(): LspCommand {
 }
 
 /** One client per Cone. The dispatcher is absent in model-only tests. */
-internal class Servers(private val post: ((() -> Unit) -> Boolean)?) : Closeable {
+internal class Servers(
+    private val post: PostTask?
+) : Closeable {
     private val clients = HashMap<Path, LspClient>()
     private var waiting = 0L
     var stopping = false
@@ -84,7 +86,7 @@ internal class Servers(private val post: ((() -> Unit) -> Boolean)?) : Closeable
         return Some(LspDocument.open(client, fileUri(path), "scoop", document))
     }
 
-    fun shutdown(done: () -> Unit) {
+    fun shutdown(done: () -> Unit !{Throw<Throwable>}) {
         if (stopping) return
         stopping = true
         val ready = ArrayList<LspClient>()
